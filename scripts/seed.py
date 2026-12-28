@@ -11,14 +11,17 @@ from pathlib import Path
 from typing import Any
 
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
+SOURCE_ROOT = Path(__file__).resolve().parents[1]
+if str(SOURCE_ROOT) not in sys.path:
     # Allow both `python scripts/seed.py` and `python -m scripts.seed`.
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(SOURCE_ROOT))
 
+from cms_paths import RESOURCE_ROOT
 from database import scalar
 from importer import import_workbook
 
+
+ROOT = RESOURCE_ROOT
 
 SEED_FILES = (
     "ООО_ТД_Комплект_(окончательно).xlsx",

@@ -4,6 +4,17 @@
 
 ## Быстрый запуск
 
+### Windows: standalone EXE без Python
+
+1. В репозитории на GitHub откройте **Actions → Build Windows EXE** и скачайте артефакт **`CMS-Windows-EXE`** из успешного запуска. В ZIP-архиве находится `CMS.exe`.
+2. Распакуйте ZIP в отдельную папку и дважды запустите `CMS.exe`. Python и исходники репозитория не нужны.
+3. При первом запуске EXE автоматически импортирует два встроенных XLSX — всего **1 978 товаров**. Первая загрузка может занять время.
+4. Дождитесь сообщения Flask о запуске сервера и откройте `http://127.0.0.1:5000/store/`. Административная панель доступна по адресу `http://127.0.0.1:5000/`. Не закрывайте чёрное окно, пока используете CMS.
+
+База и заказы сохраняются в постоянной папке `data` рядом с `CMS.exe`: `data/cms.db`. При повторном запуске товары не дублируются. Для резервной копии остановите EXE и скопируйте всю папку с EXE и `data/`. Если EXE переместить в новую пустую папку без `data/`, будет создана новая база с исходным каталогом.
+
+### Linux / macOS: запуск из исходников
+
 Требуется Python 3.11+.
 
 ```bash
@@ -20,8 +31,11 @@ python3 -m venv .venv
 ### Переменные окружения
 
 - `PORT` — порт сервера, по умолчанию `5000`.
-- `CMS_DATABASE` — путь к SQLite-файлу, по умолчанию `data/cms.db`.
+- `CMS_DATA_DIR` — папка постоянных данных EXE; по умолчанию это папка, где находится `CMS.exe`.
+- `CMS_DATABASE` — полный путь к SQLite-файлу; по умолчанию `<CMS_DATA_DIR>/data/cms.db`.
 - `CMS_MAX_PRODUCTS` — лимит каталога, по умолчанию `5000`.
+
+При запуске из исходников `CMS_DATA_DIR` по умолчанию указывает на корень проекта, поэтому обычный локальный запуск продолжает использовать `data/cms.db`.
 
 ## Локальный прототип интернет-магазина
 
@@ -80,7 +94,7 @@ python3 -m venv .venv
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m py_compile app.py database.py importer.py xlsx_images.py scripts/seed.py
+.venv/bin/python -m py_compile app.py database.py importer.py xlsx_images.py scripts/seed.py cms_paths.py packaging/build_windows.py packaging/smoke_test.py
 node --check static/app.js
 # Дополнительно, если установлен PHP с pdo_sqlite/zip/dom/mbstring:
 php hoster/tests/smoke.php

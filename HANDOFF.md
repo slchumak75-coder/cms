@@ -280,3 +280,20 @@ HTTP-проверка реальных позиций со скриншота: `
 `templates/store/base.html` теперь использует `?v=card-layout-5`. Preview перезапущен: process `cms-2868be4d`, порт `5001`.
 
 HTTP-проверки `/store/product/1382` и `/static/store.css?v=card-layout-5` успешны: страница содержит артикул и доставку, CSS имеет белый фон detail image. Все **10 тестов OK**, `py_compile`, `node --check` и `git diff --check` проходят. Визуальное подтверждение после обновления preview ещё не получено.
+
+## 17. Standalone Windows EXE (2026-12-28)
+
+Пользователь явно заменил прежний текущий deliverable `.bat`-лаuncher на **standalone Windows EXE** для локальной отработки. `START_CMS.bat` остался в workspace как старый файл, но не является текущим итоговым запросом.
+
+Добавлены и подключены:
+
+- `cms_paths.py` — в PyInstaller `RESOURCE_ROOT` указывает на временную папку `_MEIPASS` с встроенными ресурсами, а `DATA_ROOT` по умолчанию указывает на постоянную папку рядом с `CMS.exe`; `CMS_DATA_DIR` позволяет переопределить последнюю;
+- `app.py` — Flask использует явные пути к встроенным `templates/` и `static/`, а SQLite по умолчанию находится в `<DATA_ROOT>/data/cms.db`; обычный запуск из репозитория сохраняет прежнее расположение базы;
+- `scripts/seed.py` — при пустой базе читает два исходных XLSX из `RESOURCE_ROOT`, поэтому они доступны внутри EXE;
+- `packaging/build_windows.py` — PyInstaller onefile/console `CMS.exe` с hidden import `scripts.seed`, шаблонами, статикой и обоими XLSX;
+- `packaging/smoke_test.py` — копирует только EXE в чистую временную папку, запускает без `CMS_DATABASE`/`CMS_DATA_DIR`, проверяет `/api/health`, 1 978 товаров, витрину, CSS и создание постоянной `data/cms.db` рядом с копией EXE;
+- `.github/workflows/build-windows-exe.yml` — Windows/Python 3.11, установка зависимостей, исходные тесты, сборка и smoke test, затем artifact `CMS-Windows-EXE`;
+- `.gitignore` — исключает локальные `CMS.spec`, `build/` и `dist/`;
+- `README.md` — инструкция скачать artifact, распаковать ZIP и запустить `CMS.exe` без Python.
+
+Локально исходные **10 тестов OK**, `py_compile`, `node --check` и `git diff --check` проходят. Пробная Linux-сборка PyInstaller остановилась из-за отсутствующей системной `libpython3.11.so.1.0`; Linux EXE не является целевым deliverable. Windows EXE ещё не собран и не проверен пользователем: нужен успешный Windows workflow и artifact. Hoster-каталог `hoster/` не изменялся; отдельный этап для Hoster.by после проверки EXE пока не выполняется.

@@ -21,6 +21,7 @@ from flask import (
 )
 from openpyxl.utils.exceptions import InvalidFileException
 
+from cms_paths import DATA_ROOT, RESOURCE_ROOT
 from database import close_db, get_db, init_db, rows as fetch_rows, scalar
 from importer import (
     CapacityError,
@@ -35,7 +36,7 @@ from storefront import orders_api as orders_api_blueprint
 from storefront import store as store_blueprint
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = RESOURCE_ROOT
 api = Blueprint("api", __name__, url_prefix="/api")
 
 STOCK_LABELS = {
@@ -469,9 +470,15 @@ def import_template():
 
 
 def create_app(test_config: dict[str, Any] | None = None):
-    app = Flask(__name__)
+    app = Flask(
+        __name__,
+        root_path=str(ROOT),
+        template_folder=str(ROOT / "templates"),
+        static_folder=str(ROOT / "static"),
+        static_url_path="/static",
+    )
     app.config.from_mapping(
-        DATABASE=os.environ.get("CMS_DATABASE", str(ROOT / "data" / "cms.db")),
+        DATABASE=os.environ.get("CMS_DATABASE", str(DATA_ROOT / "data" / "cms.db")),
         MAX_PRODUCTS=int(os.environ.get("CMS_MAX_PRODUCTS", "5000")),
         MAX_CONTENT_LENGTH=50 * 1024 * 1024,
         SECRET_KEY=os.environ.get("CMS_SECRET_KEY") or secrets.token_hex(32),

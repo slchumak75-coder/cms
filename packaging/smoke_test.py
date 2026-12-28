@@ -1,0 +1,133 @@
+"""Start a standalone CMS executable in a clean folder and verify it."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import URLError
+from urllib.request import ProxyHandler, build_opener
+
+
+EXPECTED_PRODUCTS = 1978
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _fetch(url: str) -> tuple[int, bytes]:
+    # Never route local smoke requests through a CI/proxy environment variable.
+    opener = build_opener(ProxyHandler({}))
+    with opener.open(url, timeout=2) as response:
+        return response.status, response.read()
+
+
+def _stop(process: subprocess.Popen) -> None:
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        # A onefile bootloader starts a child Python process.
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=10)
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("Usage: python packaging/smoke_test.py path/to/CMS.exe", file=sys.stderr)
+        return 2
+
+    executable = Path(sys.argv[1]).resolve()
+    if not executable.is_file():
+        print(f"Executable not found: {executable}", file=sys.stderr)
+        return 2
+
+    with tempfile.TemporaryDirectory(prefix="cms-exe-smoke-") as temp_dir:
+        temp = Path(temp_dir)
+        # Copy only the executable. No source files, data folder, XLSX files or
+        # Python installation are visible beside it in this clean directory.
+        standalone_exe = temp / executable.name
+        shutil.copy2(executable, standalone_exe)
+        port = _free_port()
+        env = os.environ.copy()
+        env.pop("CMS_DATABASE", None)
+        env.pop("CMS_DATA_DIR", None)
+        env["PORT"] = str(port)
+        env["PYTHONUNBUFFERED"] = "1"
+        log_path = temp / "cms.log"
+
+        with log_path.open("w", encoding="utf-8") as log:
+            process = subprocess.Popen(
+                [str(standalone_exe)],
+                cwd=temp,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                deadline = time.monotonic() + 600
+                while time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        raise RuntimeError(f"CMS exited with code {process.returncode}")
+                    try:
+                        status, _ = _fetch(f"http://127.0.0.1:{port}/api/health")
+                        if status == 200:
+                            break
+                    except (OSError, URLError):
+                        pass
+                    time.sleep(1)
+                else:
+                    raise RuntimeError("Timed out waiting for CMS health endpoint")
+
+                status, body = _fetch(
+                    f"http://127.0.0.1:{port}/api/products?page_size=1"
+                )
+                payload = json.loads(body)
+                if status != 200 or payload.get("total") != EXPECTED_PRODUCTS:
+                    raise RuntimeError(
+                        f"Expected {EXPECTED_PRODUCTS} seeded products, got {payload}"
+                    )
+
+                status, body = _fetch(f"http://127.0.0.1:{port}/store/")
+                if status != 200 or "СТРОЙМАРКЕТ".encode("utf-8") not in body:
+                    raise RuntimeError("Storefront returned an unexpected response")
+                status, _ = _fetch(f"http://127.0.0.1:{port}/static/store.css")
+                if status != 200:
+                    raise RuntimeError("Bundled storefront CSS is unavailable")
+
+                database = temp / "data" / "cms.db"
+                if not database.is_file() or database.stat().st_size == 0:
+                    raise RuntimeError(f"Persistent database was not created: {database}")
+                print(
+                    f"EXE smoke test OK on port {port}: "
+                    f"{EXPECTED_PRODUCTS} products; database {database}"
+                )
+            except Exception:
+                print(log_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+                raise
+            finally:
+                _stop(process)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

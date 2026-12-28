@@ -247,10 +247,10 @@ img { display: block; max-width: 100%; }
 .catalog-filter-form { padding: 20px; border: 1px solid var(--store-line); border-radius: 12px; background: #fff; }
 .catalog-filter-heading { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
 .catalog-filter-heading h2 { margin: 0; color: var(--store-navy); font-size: 21px; line-height: 1.15; }
-.catalog-filter-heading a { color: #356b9a; font-size: 12px; text-decoration: underline; white-space: nowrap; }
-.catalog-filter-note { margin: 12px 0 5px; color: var(--store-muted); font-size: 12px; line-height: 1.4; }
+.catalog-filter-heading a { color: #356b9a; font-size: 13px; text-decoration: underline; white-space: nowrap; }
+.catalog-filter-note { margin: 12px 0 5px; color: var(--store-muted); font-size: 13px; line-height: 1.4; }
 .catalog-filter-group { border-top: 1px solid var(--store-line); }
-.catalog-filter-group > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 0; color: var(--store-ink); cursor: pointer; list-style: none; font-size: 16px; font-weight: 700; }
+.catalog-filter-group > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 0; color: var(--store-ink); cursor: pointer; list-style: none; font-size: 17px; font-weight: 700; }
 .catalog-filter-group > summary::after { content: "⌄"; color: var(--store-muted); font-size: 19px; font-weight: 400; transition: transform .15s; }
 .catalog-filter-group[open] > summary::after { transform: rotate(180deg); }
 .catalog-filter-group-body { padding: 0 0 16px; }
@@ -262,8 +262,8 @@ img { display: block; max-width: 100%; }
 .catalog-price-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
 .catalog-price-inputs label { color: var(--store-muted); font-size: 12px; }
 .catalog-price-inputs input { display: block; margin-top: 5px; }
-.catalog-stock-options label, .catalog-new-filter { display: flex; align-items: flex-start; gap: 8px; margin: 11px 0; color: var(--store-ink); cursor: pointer; font-size: 13px; line-height: 1.35; }
-.catalog-stock-options input, .catalog-new-filter input { flex: 0 0 auto; width: 17px; height: 17px; margin: 1px 0 0; accent-color: var(--store-navy); }
+.catalog-stock-options label, .catalog-new-filter { display: flex; align-items: flex-start; gap: 8px; margin: 11px 0; color: var(--store-ink); cursor: pointer; font-size: 14px; line-height: 1.35; }
+.catalog-stock-options input, .catalog-new-filter input { flex: 0 0 auto; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--store-navy); }
 .catalog-stock-options small { display: block; margin-top: 10px; color: var(--store-muted); font-size: 11px; }
 .catalog-new-filter { margin: 16px 0; padding-top: 14px; border-top: 1px solid var(--store-line); font-weight: 650; }
 .catalog-apply { width: 100%; padding: 10px 12px; border: 0; border-radius: 7px; color: #fff; background: var(--store-navy); font-weight: 650; }

@@ -12,21 +12,21 @@
     <div class="cart-row-info">
       <a href="{{ url_for('store.product', product_id=item.id) }}"><strong>{{ item.name }}</strong></a>
       <span>Арт. {{ item.sku }}</span>
-      <span>{{ '%.2f'|format(item.retail_price or 0) }} Br / шт.</span>
+      <span>{% if item.price_available %}{{ '%.2f'|format(item.unit_price) }} BYN / шт.{% if item.price_fallback %} (розничная){% endif %}{% else %}Цена по запросу{% endif %}</span>
     </div>
     <form class="cart-quantity" method="post" action="{{ url_for('store.change_cart', product_id=item.id) }}">
       <label>Количество <input type="number" name="quantity" value="{{ item.quantity }}" min="1" max="999"></label>
       <button type="submit">Обновить</button>
       <button type="submit" name="remove" value="1" class="store-link-button">Удалить</button>
     </form>
-    <strong class="cart-line-total">{{ '%.2f'|format(item.line_total) }} Br</strong>
+    <strong class="cart-line-total">{% if item.price_available %}{{ '%.2f'|format(item.line_total) }} BYN{% else %}—{% endif %}</strong>
   </article>
   {% endfor %}
 </div>
 <div class="cart-summary">
-  <div><span>Итого:</span><strong>{{ '%.2f'|format(total) }} Br</strong></div>
+  <div><span>Итого:</span><strong>{{ '%.2f'|format(total) }} BYN</strong></div>
   <p>Итоговую сумму и наличие менеджер подтвердит после оформления.</p>
-  <a class="store-button" href="{{ url_for('store.checkout') }}">Оформить заказ</a>
+  <a class="store-button" href="{{ url_for('store.checkout', price_type=price_type) }}">Оформить заказ</a>
   <form method="post" action="{{ url_for('store.clear_cart') }}"><button class="store-link-button" type="submit">Очистить корзину</button></form>
 </div>
 {% else %}

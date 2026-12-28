@@ -4,6 +4,7 @@
 <article class="info-page">
   <h1>{{ title }}</h1>
   {% for paragraph in paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
+  {% if price_export %}<p><a class="store-button" href="{{ url_for('api.export_products', format='csv') }}">Скачать прайс CSV</a></p>{% endif %}
   {% if points %}
   <div class="pickup-points">
     {% for point in points %}

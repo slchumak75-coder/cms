@@ -10,11 +10,12 @@ authentication system.  Customer data is stored in the local SQLite database.
 from __future__ import annotations
 
 import json
+import math
 import re
 import secrets
 from datetime import datetime
 
-from flask import Blueprint, abort, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, g, jsonify, redirect, render_template, request, session, url_for
 
 from database import get_db, rows
 
@@ -59,6 +60,62 @@ INFO_PAGES = {
             "Перед поездкой уточните готовность заказа у менеджера.",
         ],
     },
+    "offers": {
+        "title": "Акции и распродажи",
+        "paragraphs": [
+            "Действующие скидки и акции подтверждает менеджер перед оформлением заказа.",
+            "В загруженных данных не рассчитана скидка по полям оптовой и рекомендованной цены.",
+        ],
+    },
+    "news": {
+        "title": "Новости",
+        "paragraphs": [
+            "Новости локального каталога и изменения в загруженных товарах публикуются здесь.",
+            "Актуальные условия доставки и самовывоза уточняйте у менеджера.",
+        ],
+    },
+    "partners": {
+        "title": "Партнёры",
+        "paragraphs": [
+            "В каталоге загружены товары поставщиков ТД Комплект и Ю-Пласт.",
+            "Производители и бренды указаны в карточках товаров.",
+        ],
+    },
+    "certificates": {
+        "title": "Сертификаты",
+        "paragraphs": [
+            "Сертификаты и паспорта на товары предоставляются по запросу у менеджера.",
+            "Уточните нужный документ перед оплатой или доставкой.",
+        ],
+    },
+    "price-list": {
+        "title": "Прайс",
+        "paragraphs": [
+            "Прайс формируется из товаров, загруженных в локальную CMS.",
+            "Нажмите «Скачать прайс», чтобы получить CSV-файл с текущими данными.",
+        ],
+    },
+    "hits": {
+        "title": "Хиты продаж",
+        "paragraphs": [
+            "Подборку популярных товаров подтвердит менеджер.",
+            "В загруженных данных нет отдельного признака хитов продаж.",
+        ],
+    },
+    "compare": {
+        "title": "Сравнение товаров",
+        "paragraphs": [
+            "Раздел сравнения пока является информационной заглушкой локального прототипа.",
+            "Характеристики товаров доступны в их карточках.",
+        ],
+    },
+    "favorites": {
+        "title": "Избранное",
+        "paragraphs": [
+            "Раздел избранного пока является информационной заглушкой локального прототипа.",
+            "Товары можно добавить в корзину и оформить заказ.",
+        ],
+    },
     "returns": {
         "title": "Возврат товаров",
         "paragraphs": [
@@ -80,12 +137,76 @@ INFO_PAGES = {
 }
 
 
+PRICE_FIELDS = {
+    "retail": "retail_price",
+    "wholesale": "wholesale_price",
+    "recommended": "recommended_price",
+}
+PRICE_TYPE_OPTIONS = (
+    ("retail", "Розничная"),
+    ("wholesale", "Оптовая"),
+    ("recommended", "Рекомендованная"),
+)
+SORT_OPTIONS = (
+    ("newest", "Сначала новые"),
+    ("price_asc", "Сначала дешевле"),
+    ("price_desc", "Сначала дороже"),
+    ("name", "По названию"),
+)
+STOCK_OPTIONS = (
+    ("available", "В наличии / доступно для заказа"),
+    ("on_order", "Под заказ"),
+    ("out", "Нет в наличии"),
+)
+# These three choices deliberately partition the source stock states.  The
+# supplier leaves the state blank for some products; those are shown as
+# "on order" because their availability must be confirmed by a manager.
+STOCK_SQL = {
+    "available": "stock_state IN ('in_stock', 'low_stock')",
+    "on_order": "stock_state = 'unknown'",
+    "out": "stock_state = 'out_of_stock'",
+}
+
+
 def _positive_int(value, default: int = 1) -> int:
     try:
         number = int(value)
     except (TypeError, ValueError):
         return default
     return max(1, number)
+
+
+def _request_price_type() -> str:
+    cached = getattr(g, "_store_price_type", None)
+    if cached:
+        return cached
+    value = request.values.get("price_type", "retail")
+    if value not in PRICE_FIELDS:
+        value = "retail"
+    if value != "retail":
+        # Some supplier workbooks have no wholesale/recommended values at all.
+        # Do not offer a price type that cannot produce a real price.
+        column = PRICE_FIELDS[value]
+        has_prices = get_db().execute(
+            f"SELECT 1 FROM products WHERE {column} IS NOT NULL LIMIT 1"
+        ).fetchone()
+        if has_prices is None:
+            value = "retail"
+    g._store_price_type = value
+    return value
+
+
+def _parse_price(value: str) -> float | None:
+    value = value.strip()
+    if not value:
+        return None
+    try:
+        number = float(value.replace(" ", "").replace("\xa0", "").replace(",", "."))
+    except ValueError:
+        return None
+    if not math.isfinite(number) or number < 0:
+        return None
+    return number
 
 
 def _request_cart_token() -> str | None:
@@ -166,7 +287,11 @@ def _cart_count(token: str | None = None) -> int:
     return sum(_cart(token).values())
 
 
-def _cart_items(token: str | None = None) -> list[dict]:
+def _cart_items(token: str | None = None, price_type: str | None = None) -> list[dict]:
+    price_type = price_type or _request_price_type()
+    if price_type not in PRICE_FIELDS:
+        price_type = "retail"
+    price_column = PRICE_FIELDS[price_type]
     cart = _cart(token)
     if not cart:
         return []
@@ -183,7 +308,14 @@ def _cart_items(token: str | None = None) -> list[dict]:
             continue
         item = dict(row)
         item["quantity"] = quantity
-        item["line_total"] = round(float(row["retail_price"] or 0) * quantity, 2)
+        item["price_type"] = price_type
+        selected_price = row[price_column]
+        item["price_fallback"] = selected_price is None and price_type != "retail"
+        if item["price_fallback"]:
+            selected_price = row["retail_price"]
+        item["price_available"] = selected_price is not None
+        item["unit_price"] = float(selected_price or 0)
+        item["line_total"] = round(item["unit_price"] * quantity, 2)
         items.append(item)
         valid_cart[product_id] = quantity
     if len(valid_cart) != len(cart):
@@ -213,10 +345,41 @@ def _delivery_text(product: dict) -> str:
     return " · ".join(part for part in parts if part) or "уточняется у менеджера"
 
 
-def _present_product(row) -> dict:
+def _catalog_tree() -> list[dict]:
+    """Build the header menu from the categories actually present in SQLite."""
+    grouped = rows(
+        """SELECT category, subcategory, COUNT(*) AS count FROM products
+           WHERE category <> '' GROUP BY category, subcategory"""
+    )
+    categories: dict[str, dict] = {}
+    for row in grouped:
+        category = categories.setdefault(
+            row["category"],
+            {"name": row["category"], "count": 0, "subcategories": []},
+        )
+        category["count"] += row["count"]
+        if row["subcategory"]:
+            category["subcategories"].append(
+                {"name": row["subcategory"], "count": row["count"]}
+            )
+    result = sorted(categories.values(), key=lambda item: item["name"].casefold())
+    for category in result:
+        category["subcategories"].sort(key=lambda item: item["name"].casefold())
+    return result
+
+
+def _present_product(row, price_type: str = "retail") -> dict:
     product = dict(row)
     product["card_name"] = _catalog_name(product)
     product["delivery_text"] = _delivery_text(product)
+    price_type = price_type if price_type in PRICE_FIELDS else "retail"
+    product["price_type"] = price_type
+    display_price = product.get(PRICE_FIELDS[price_type])
+    product["price_fallback"] = display_price is None and price_type != "retail"
+    if product["price_fallback"]:
+        display_price = product.get("retail_price")
+    product["display_price"] = display_price
+    product["price_available"] = display_price is not None
     return product
 
 
@@ -230,15 +393,45 @@ def _store_page(template: str, **context):
         if existing:
             _save_token_cart(token, existing)
 
-    def store_url(endpoint: str, **values):
+    def store_url(endpoint: str, _preserve_price_type: bool = True, **values):
         if endpoint.startswith("store."):
             values.setdefault("cart", token)
+            if _preserve_price_type and "price_type" in request.values:
+                values["price_type"] = _request_price_type()
         return url_for(endpoint, **values)
+
+    def catalog_url(page_number: int) -> str:
+        # Preserve every active filter, including repeated stock checkboxes.
+        values = {
+            key: items if len(items) > 1 else items[0]
+            for key, items in request.args.lists()
+        }
+        values.pop("page", None)
+        values["page"] = page_number
+        return store_url("store.index", **values)
+
+    catalog_query = {}
+    if request.endpoint == "store.index":
+        catalog_query = {
+            key: values
+            for key, values in request.args.lists()
+            if key not in {"search", "page", "cart"}
+        }
+        if "price_type" in catalog_query:
+            catalog_query["price_type"] = [_request_price_type()]
+    if "catalog_menu" not in context:
+        context["catalog_menu"] = _catalog_tree()
+    context.setdefault("price_type", _request_price_type())
 
     # Override url_for only inside storefront templates. Every store link and
     # form action then carries the token, even if the browser blocks cookies.
     return render_template(
-        template, cart_count=_cart_count(token), url_for=store_url, **context
+        template,
+        cart_count=_cart_count(token),
+        url_for=store_url,
+        catalog_url=catalog_url,
+        catalog_query=catalog_query,
+        **context,
     )
 
 
@@ -246,29 +439,95 @@ def _store_redirect(endpoint: str, **values):
     token = _request_cart_token()
     if token:
         values.setdefault("cart", token)
+    if "price_type" in request.values:
+        values["price_type"] = _request_price_type()
     return redirect(url_for(endpoint, **values))
 
 
 def _store_products(args) -> dict:
     search = (args.get("search") or "").strip()
     selected_category = (args.get("category") or "").strip()
+    selected_subcategory = (args.get("subcategory") or "").strip()
+    selected_brand = (args.get("brand") or "").strip()
+    selected_supplier = (args.get("supplier") or "").strip()
+    price_type = _request_price_type()
+    price_column = PRICE_FIELDS[price_type]
+    price_value_sql = (
+        price_column
+        if price_type == "retail"
+        else f"COALESCE({price_column}, retail_price)"
+    )
+    sort = args.get("sort", "newest")
+    if sort not in {value for value, _label in SORT_OPTIONS}:
+        sort = "newest"
+    is_new = args.get("is_new", "") in {"1", "true"}
+    requested_stock = set(args.getlist("stock"))
+    selected_stock = [value for value, _label in STOCK_OPTIONS if value in requested_stock]
+
+    price_min_raw = (args.get("price_min") or "").strip()
+    price_max_raw = (args.get("price_max") or "").strip()
+    price_min = _parse_price(price_min_raw)
+    price_max = _parse_price(price_max_raw)
+    filter_errors: list[str] = []
+    if price_min_raw and price_min is None:
+        filter_errors.append("Введите корректную минимальную цену.")
+    if price_max_raw and price_max is None:
+        filter_errors.append("Введите корректную максимальную цену.")
+    if price_min is not None and price_max is not None and price_min > price_max:
+        filter_errors.append("Минимальная цена не может быть больше максимальной.")
+
     clauses: list[str] = []
     params: list = []
+    search_columns = ("name", "sku", "brand", "category", "subcategory", "supplier")
     for term in search.split():
         folded = term.casefold()
         clauses.append(
-            """(
-                instr(CASEFOLD(COALESCE(name, '')), ?) > 0 OR
-                instr(CASEFOLD(COALESCE(sku, '')), ?) > 0 OR
-                instr(CASEFOLD(COALESCE(brand, '')), ?) > 0 OR
-                instr(CASEFOLD(COALESCE(category, '')), ?) > 0
-            )"""
+            "("
+            + " OR ".join(
+                f"instr(CASEFOLD(COALESCE({column}, '')), ?) > 0"
+                for column in search_columns
+            )
+            + ")"
         )
-        params.extend([folded] * 4)
-    if selected_category:
-        clauses.append("CASEFOLD(COALESCE(category, '')) = CASEFOLD(?)")
-        params.append(selected_category)
+        params.extend([folded] * len(search_columns))
+    for column, value in (
+        ("category", selected_category),
+        ("subcategory", selected_subcategory),
+        ("brand", selected_brand),
+        ("supplier", selected_supplier),
+    ):
+        if value:
+            clauses.append(f"CASEFOLD(COALESCE({column}, '')) = CASEFOLD(?)")
+            params.append(value)
+    if selected_stock:
+        clauses.append(
+            "(" + " OR ".join(STOCK_SQL[value] for value in selected_stock) + ")"
+        )
+    if is_new:
+        clauses.append("is_new = 1")
+    if price_min is not None:
+        clauses.append(f"{price_value_sql} >= ?")
+        params.append(price_min)
+    if price_max is not None:
+        clauses.append(f"{price_value_sql} <= ?")
+        params.append(price_max)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
+
+    if sort == "price_asc":
+        order_by = (
+            f"CASE WHEN {price_value_sql} IS NULL THEN 1 ELSE 0 END, "
+            f"{price_value_sql} ASC, CASEFOLD(COALESCE(name, '')) ASC, id DESC"
+        )
+    elif sort == "price_desc":
+        order_by = (
+            f"CASE WHEN {price_value_sql} IS NULL THEN 1 ELSE 0 END, "
+            f"{price_value_sql} DESC, CASEFOLD(COALESCE(name, '')) ASC, id DESC"
+        )
+    elif sort == "name":
+        order_by = "CASEFOLD(COALESCE(name, '')) ASC, id ASC"
+    else:
+        order_by = "is_new DESC, created_at DESC, id DESC"
+
     db = get_db()
     total = db.execute(f"SELECT COUNT(*) FROM products{where}", params).fetchone()[0]
     page = _positive_int(args.get("page"), 1)
@@ -276,22 +535,66 @@ def _store_products(args) -> dict:
     pages = max(1, (total + page_size - 1) // page_size)
     page = min(page, pages)
     product_rows = db.execute(
-        f"SELECT * FROM products{where} ORDER BY id DESC LIMIT ? OFFSET ?",
+        f"SELECT * FROM products{where} ORDER BY {order_by} LIMIT ? OFFSET ?",
         (*params, page_size, (page - 1) * page_size),
     ).fetchall()
-    category_rows = rows(
-        """SELECT category AS name, COUNT(*) AS count FROM products
-           WHERE category <> '' GROUP BY category
-           ORDER BY count DESC, category COLLATE NOCASE"""
+
+    catalog_menu = _catalog_tree()
+    categories = [
+        {"name": category["name"], "count": category["count"]}
+        for category in catalog_menu
+    ]
+    subcategories = [
+        {
+            "name": subcategory["name"],
+            "category": category["name"],
+            "count": subcategory["count"],
+        }
+        for category in catalog_menu
+        for subcategory in category["subcategories"]
+    ]
+    brand_rows = rows(
+        """SELECT brand AS name, COUNT(*) AS count FROM products
+           WHERE brand <> '' GROUP BY brand ORDER BY count DESC, brand COLLATE NOCASE"""
+    )
+    supplier_rows = rows(
+        """SELECT supplier AS name, COUNT(*) AS count FROM products
+           WHERE supplier <> '' GROUP BY supplier ORDER BY count DESC, supplier COLLATE NOCASE"""
+    )
+    price_type_counts = {
+        value: db.execute(
+            f"SELECT COUNT(*) FROM products WHERE {column} IS NOT NULL"
+        ).fetchone()[0]
+        for value, column in PRICE_FIELDS.items()
+    }
+    available_price_types = tuple(
+        option for option in PRICE_TYPE_OPTIONS if price_type_counts[option[0]]
     )
     return {
-        "products": [_present_product(row) for row in product_rows],
-        "categories": [dict(row) for row in category_rows],
+        "products": [_present_product(row, price_type) for row in product_rows],
+        "catalog_menu": catalog_menu,
+        "categories": categories,
+        "subcategories": subcategories,
+        "brands": [dict(row) for row in brand_rows],
+        "suppliers": [dict(row) for row in supplier_rows],
         "total": total,
         "page": page,
         "pages": pages,
         "search": search,
         "selected_category": selected_category,
+        "selected_subcategory": selected_subcategory,
+        "selected_brand": selected_brand,
+        "selected_supplier": selected_supplier,
+        "selected_stock": selected_stock,
+        "price_min_raw": price_min_raw,
+        "price_max_raw": price_max_raw,
+        "price_type": price_type,
+        "price_type_options": available_price_types or PRICE_TYPE_OPTIONS[:1],
+        "sort": sort,
+        "sort_options": SORT_OPTIONS,
+        "stock_options": STOCK_OPTIONS,
+        "is_new": is_new,
+        "filter_errors": filter_errors,
     }
 
 
@@ -305,7 +608,9 @@ def product(product_id: int):
     row = get_db().execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
     if row is None:
         abort(404)
-    return _store_page("store/product.html", product=_present_product(row))
+    return _store_page(
+        "store/product.html", product=_present_product(row, _request_price_type())
+    )
 
 
 @store.post("/cart/add/<int:product_id>")
@@ -378,6 +683,7 @@ def _checkout_context(items: list[dict], form: dict | None = None, errors: list[
         "points": _pickup_points(),
         "form": form or {},
         "errors": errors or [],
+        "price_type": _request_price_type(),
     }
 
 
@@ -391,7 +697,7 @@ def checkout():
 
 @store.post("/checkout")
 def place_order():
-    items = _cart_items()
+    items = _cart_items(price_type=_request_price_type())
     if not items:
         return _store_redirect("store.cart")
     points = _pickup_points()
@@ -403,6 +709,10 @@ def place_order():
         "comment": request.form.get("comment", "").strip(),
     }
     errors: list[str] = []
+    if _request_price_type() != "retail" and any(
+        not item.get("price_available", True) for item in items
+    ):
+        errors.append("У некоторых товаров не указана выбранная цена. Удалите их из корзины или выберите другой тип цены.")
     if len(form["customer_name"]) < 2 or len(form["customer_name"]) > 120:
         errors.append("Укажите имя покупателя.")
     phone_digits = re.sub(r"\D", "", form["customer_phone"])
@@ -452,7 +762,7 @@ def place_order():
                         item["sku"],
                         item["name"],
                         item["quantity"],
-                        float(item["retail_price"] or 0),
+                        item["unit_price"],
                         item["line_total"],
                     ),
                 )
@@ -499,6 +809,7 @@ def info(page: str):
         title=content["title"],
         paragraphs=content["paragraphs"],
         points=_pickup_points() if page in {"contacts", "delivery"} else [],
+        price_export=page == "price-list",
     )
 
 

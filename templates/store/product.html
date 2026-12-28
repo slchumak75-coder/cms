@@ -9,15 +9,18 @@
   <div class="product-detail-info">
     <span class="product-meta">{{ product.brand or product.supplier }} · Арт. {{ product.sku }}</span>
     <h1>{{ product.name }}</h1>
-    <div class="product-price large">{% if product.retail_price is not none %}{{ '%.2f'|format(product.retail_price) }} Br{% else %}Цена по запросу{% endif %}</div>
+    <div class="product-price large">{% if product.display_price is not none %}{{ '%.2f'|format(product.display_price) }} BYN{% if product.price_fallback %}<small class="product-price-note">розничная</small>{% endif %}{% else %}Цена по запросу{% endif %}</div>
     <p class="product-stock">{{ product.stock_note or 'Наличие уточняется у менеджера' }}</p>
     <p class="product-delivery">Доставка: {{ product.delivery_text }}</p>
     <p>Количество, стоимость и срок получения подтвердит менеджер.</p>
-    <form class="add-to-cart-form" method="post" action="{{ url_for('store.add_to_cart', product_id=product.id) }}">
+    {% if product.price_available or price_type == 'retail' %}
+    <form class="add-to-cart-form" method="post" action="{{ url_for('store.add_to_cart', product_id=product.id, _preserve_price_type=False) }}">
+      {% if price_type != 'retail' %}<input type="hidden" name="price_type" value="{{ price_type }}">{% endif %}
       <label>Количество <input type="number" name="quantity" value="1" min="1" max="999"></label>
       <button class="store-button" type="submit">Добавить в корзину</button>
     </form>
     <a class="store-text-link" href="{{ url_for('store.cart') }}">Перейти в корзину →</a>
+    {% else %}<p class="product-price-request">Цена по запросу. Свяжитесь с менеджером перед оформлением.</p>{% endif %}
   </div>
 </article>
 <section class="product-description">

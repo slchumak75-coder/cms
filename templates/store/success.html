@@ -9,7 +9,7 @@
   <div class="success-details">
     <p><strong>Пункт выдачи:</strong> {{ order.pickup_name }}</p>
     <p>{{ order.pickup_address }}</p>
-    <p><strong>Итого:</strong> {{ '%.2f'|format(order.total) }} Br</p>
+    <p><strong>Итого:</strong> {{ '%.2f'|format(order.total) }} BYN</p>
   </div>
   <p>Менеджер подтвердит наличие и готовность заказа. Перед поездкой уточните время получения.</p>
   <a class="store-button" href="{{ url_for('store.index') }}">Вернуться в каталог</a>

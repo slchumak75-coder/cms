@@ -14,7 +14,7 @@
   <main class="admin-orders-main">
     {% for order in orders %}
     <article class="admin-order">
-      <header><div><h2>{{ order.order_number }}</h2><span>{{ order.created_at }}</span></div><strong>{{ '%.2f'|format(order.total) }} Br</strong></header>
+      <header><div><h2>{{ order.order_number }}</h2><span>{{ order.created_at }}</span></div><strong>{{ '%.2f'|format(order.total) }} BYN</strong></header>
       <div class="admin-order-grid">
         <section><h3>Покупатель</h3><p>{{ order.customer_name }}<br>{{ order.customer_phone }}{% if order.customer_email %}<br>{{ order.customer_email }}{% endif %}</p></section>
         <section><h3>Самовывоз</h3><p><strong>{{ order.pickup_name }}</strong><br>{{ order.pickup_address }}</p></section>
@@ -22,7 +22,7 @@
       </div>
       {% if order.comment %}<p class="admin-order-comment"><strong>Комментарий:</strong> {{ order.comment }}</p>{% endif %}
       <h3>Товары</h3>
-      <ul class="admin-order-items">{% for item in order['items'] %}<li>{{ item.name }} · Арт. {{ item.sku }} · {{ item.quantity }} × {{ '%.2f'|format(item.unit_price) }} Br = <strong>{{ '%.2f'|format(item.line_total) }} Br</strong></li>{% endfor %}</ul>
+      <ul class="admin-order-items">{% for item in order['items'] %}<li>{{ item.name }} · Арт. {{ item.sku }} · {{ item.quantity }} × {{ '%.2f'|format(item.unit_price) }} BYN = <strong>{{ '%.2f'|format(item.line_total) }} BYN</strong></li>{% endfor %}</ul>
     </article>
     {% else %}
     <div class="store-empty"><h2>Заказов пока нет</h2><p>Оформите заказ через локальную витрину <a href="{{ url_for('store.index') }}">/store/</a>.</p></div>

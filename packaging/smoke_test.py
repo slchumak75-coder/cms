@@ -116,8 +116,17 @@ def main() -> int:
                     )
 
                 status, body = _fetch(f"http://127.0.0.1:{port}/store/")
-                if status != 200 or "СТРОЙМАРКЕТ".encode("utf-8") not in body:
+                expected_storefront_text = (
+                    "GD", "7969", "Акции %", "Хиты продаж", "Фильтры",
+                    "Сначала дешевле", "Тип цены", "Категории",
+                )
+                if status != 200 or any(
+                    text.encode("utf-8") not in body for text in expected_storefront_text
+                ):
                     raise RuntimeError("Storefront returned an unexpected response")
+                status, _ = _fetch(f"http://127.0.0.1:{port}/store/info/price-list")
+                if status != 200:
+                    raise RuntimeError("Storefront information page is unavailable")
                 status, _ = _fetch(f"http://127.0.0.1:{port}/static/store.css")
                 if status != 200:
                     raise RuntimeError("Bundled storefront CSS is unavailable")

@@ -4,7 +4,8 @@
 <div class="store-section-heading"><h1>Оформление заказа</h1><a href="{{ url_for('store.cart') }}">← Вернуться в корзину</a></div>
 {% if errors %}<div class="form-errors" role="alert"><strong>Проверьте данные:</strong><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
 <div class="checkout-layout">
-  <form class="checkout-form" method="post" action="{{ url_for('store.place_order') }}">
+  <form class="checkout-form" method="post" action="{{ url_for('store.place_order', _preserve_price_type=False) }}">
+    {% if price_type != 'retail' %}<input type="hidden" name="price_type" value="{{ price_type }}">{% endif %}
     <h2>Контакты</h2>
     <label>Имя покупателя <input type="text" name="customer_name" value="{{ form.get('customer_name', '') }}" maxlength="120" required></label>
     <label>Телефон <input type="tel" name="customer_phone" value="{{ form.get('customer_phone', '') }}" maxlength="40" required></label>
@@ -24,8 +25,8 @@
   </form>
   <aside class="order-summary">
     <h2>Ваш заказ</h2>
-    {% for item in items %}<div class="summary-row"><span>{{ item.name }} × {{ item.quantity }}</span><strong>{{ '%.2f'|format(item.line_total) }} Br</strong></div>{% endfor %}
-    <div class="summary-total"><span>Итого</span><strong>{{ '%.2f'|format(total) }} Br</strong></div>
+    {% for item in items %}<div class="summary-row"><span>{{ item.name }} × {{ item.quantity }}{% if item.price_fallback %} <small>(розничная цена)</small>{% endif %}</span><strong>{% if item.price_available %}{{ '%.2f'|format(item.line_total) }} BYN{% else %}—{% endif %}</strong></div>{% endfor %}
+    <div class="summary-total"><span>Итого</span><strong>{{ '%.2f'|format(total) }} BYN</strong></div>
   </aside>
 </div>
 {% endblock %}

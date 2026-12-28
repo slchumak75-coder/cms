@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
@@ -121,7 +122,19 @@ def main() -> int:
                     f"{EXPECTED_PRODUCTS} products; database {database}"
                 )
             except Exception:
-                print(log_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+                report = (
+                    "CMS EXE smoke test failed\n"
+                    f"Executable: {standalone_exe}\n"
+                    f"Working directory: {temp}\n"
+                    f"Port: {port}\n"
+                    f"Traceback:\n{traceback.format_exc()}\n"
+                    "CMS log:\n"
+                    + log_path.read_text(encoding="utf-8", errors="replace")
+                )
+                (Path.cwd() / "cms-smoke-report.txt").write_text(
+                    report, encoding="utf-8"
+                )
+                print(report, file=sys.stderr)
                 raise
             finally:
                 _stop(process)

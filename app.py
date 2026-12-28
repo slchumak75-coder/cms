@@ -516,7 +516,8 @@ if __name__ == "__main__":
 
     seed_result = seed_if_empty(app)
     if seed_result.get("imported"):
-        print(f"Seed complete: {seed_result}")
+        # Windows consoles may use cp1252; keep frozen EXE output ASCII-safe.
+        print(json.dumps(seed_result, ensure_ascii=True))
     app.run(
         host="0.0.0.0",
         port=int(os.environ.get("PORT", "5000")),

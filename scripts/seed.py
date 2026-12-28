@@ -60,4 +60,5 @@ if __name__ == "__main__":
     from app import app
 
     result = seed_if_empty(app)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    # Keep direct Windows script output ASCII-safe as well.
+    print(json.dumps(result, ensure_ascii=True, indent=2))

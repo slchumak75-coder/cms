@@ -134,8 +134,11 @@ def main() -> int:
                 (Path.cwd() / "cms-smoke-report.txt").write_text(
                     report, encoding="utf-8"
                 )
-                print(report, file=sys.stderr)
-                annotation = report if len(report) <= 12000 else report[:12000]
+                console_report = report.encode("ascii", "backslashreplace").decode("ascii")
+                print(console_report, file=sys.stderr)
+                annotation = (
+                    console_report if len(console_report) <= 12000 else console_report[:12000]
+                )
                 annotation = (
                     annotation.replace("%", "%25")
                     .replace("\r", "%0D")

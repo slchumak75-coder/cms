@@ -32,18 +32,24 @@ def _fetch(url: str) -> tuple[int, bytes]:
         return response.status, response.read()
 
 
-def _stop(process: subprocess.Popen) -> None:
-    if process.poll() is not None:
-        return
+def _stop(process: subprocess.Popen, executable_name: str) -> None:
     if os.name == "nt":
-        # A onefile bootloader starts a child Python process.
+        # A onefile bootloader starts a child Python process. The bootloader can
+        # exit before that child, so also kill our uniquely named copy by image.
+        if process.poll() is None:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
         subprocess.run(
-            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+            ["taskkill", "/F", "/IM", executable_name],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
-    else:
+    elif process.poll() is None:
         process.terminate()
     try:
         process.wait(timeout=10)
@@ -76,11 +82,14 @@ def _run() -> int:
         print(f"Executable not found: {executable}", file=sys.stderr)
         return 2
 
-    with tempfile.TemporaryDirectory(prefix="cms-exe-smoke-") as temp_dir:
+    with tempfile.TemporaryDirectory(
+        prefix="cms-exe-smoke-", ignore_cleanup_errors=True
+    ) as temp_dir:
         temp = Path(temp_dir)
         # Copy only the executable. No source files, data folder, XLSX files or
         # Python installation are visible beside it in this clean directory.
-        standalone_exe = temp / executable.name
+        # A unique image name lets Windows clean up a onefile child process too.
+        standalone_exe = temp / f"CMS-smoke-{os.getpid()}.exe"
         shutil.copy2(executable, standalone_exe)
         port = _free_port()
         env = os.environ.copy()
@@ -149,7 +158,7 @@ def _run() -> int:
                 _emit_failure(report)
                 raise
             finally:
-                _stop(process)
+                _stop(process, standalone_exe.name)
 
     return 0
 

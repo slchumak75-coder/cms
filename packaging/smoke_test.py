@@ -135,6 +135,16 @@ def main() -> int:
                     report, encoding="utf-8"
                 )
                 print(report, file=sys.stderr)
+                annotation = report if len(report) <= 12000 else report[:12000]
+                annotation = (
+                    annotation.replace("%", "%25")
+                    .replace("\r", "%0D")
+                    .replace("\n", "%0A")
+                )
+                print(
+                    f"::error title=CMS EXE smoke test::{annotation}",
+                    flush=True,
+                )
                 raise
             finally:
                 _stop(process)

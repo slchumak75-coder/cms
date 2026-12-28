@@ -10,13 +10,11 @@ import subprocess
 import sys
 import tempfile
 import time
-import traceback
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
 
 EXPECTED_PRODUCTS = 1978
-REPORT_PATH = Path("cms-smoke-report.txt")
 
 
 def _free_port() -> int:
@@ -58,21 +56,7 @@ def _stop(process: subprocess.Popen, executable_name: str) -> None:
         process.wait(timeout=10)
 
 
-def _emit_failure(report: str) -> None:
-    REPORT_PATH.write_text(report, encoding="utf-8")
-    # The Windows runner may use cp1252 for stdout/stderr.
-    console_report = report.encode("ascii", "backslashreplace").decode("ascii")
-    print(console_report, file=sys.stderr)
-    annotation = console_report[:12000]
-    annotation = (
-        annotation.replace("%", "%25")
-        .replace("\r", "%0D")
-        .replace("\n", "%0A")
-    )
-    print(f"::error title=CMS EXE smoke test::{annotation}", flush=True)
-
-
-def _run() -> int:
+def main() -> int:
     if len(sys.argv) != 2:
         print("Usage: python packaging/smoke_test.py path/to/CMS.exe", file=sys.stderr)
         return 2
@@ -143,39 +127,16 @@ def _run() -> int:
                     raise RuntimeError(f"Persistent database was not created: {database}")
                 print(
                     f"EXE smoke test OK on port {port}: "
-                    f"{EXPECTED_PRODUCTS} products; database {database}"
+                    f"{EXPECTED_PRODUCTS} products; database {database}",
+                    flush=True,
                 )
             except Exception:
-                report = (
-                    "CMS EXE smoke test failed\n"
-                    f"Executable: {standalone_exe}\n"
-                    f"Working directory: {temp}\n"
-                    f"Port: {port}\n"
-                    f"Traceback:\n{traceback.format_exc()}\n"
-                    "CMS log:\n"
-                    + log_path.read_text(encoding="utf-8", errors="replace")
-                )
-                _emit_failure(report)
+                print(log_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
                 raise
             finally:
                 _stop(process, standalone_exe.name)
 
     return 0
-
-
-def main() -> int:
-    # Catch failures before the detailed _run block as well (copy/Popen/etc.).
-    REPORT_PATH.unlink(missing_ok=True)
-    try:
-        return _run()
-    except Exception:
-        if not REPORT_PATH.exists():
-            _emit_failure(
-                "CMS EXE smoke test failed before detailed checks\n"
-                f"Command: {' '.join(sys.argv)}\n"
-                f"Traceback:\n{traceback.format_exc()}\n"
-            )
-        raise
 
 
 if __name__ == "__main__":

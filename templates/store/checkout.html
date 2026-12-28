@@ -1,0 +1,31 @@
+{% extends "store/base.html" %}
+{% block title %}Оформление заказа — СТРОЙМАРКЕТ{% endblock %}
+{% block content %}
+<div class="store-section-heading"><h1>Оформление заказа</h1><a href="{{ url_for('store.cart') }}">← Вернуться в корзину</a></div>
+{% if errors %}<div class="form-errors" role="alert"><strong>Проверьте данные:</strong><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="checkout-layout">
+  <form class="checkout-form" method="post" action="{{ url_for('store.place_order') }}">
+    <h2>Контакты</h2>
+    <label>Имя покупателя <input type="text" name="customer_name" value="{{ form.get('customer_name', '') }}" maxlength="120" required></label>
+    <label>Телефон <input type="tel" name="customer_phone" value="{{ form.get('customer_phone', '') }}" maxlength="40" required></label>
+    <label>Электронная почта <input type="email" name="customer_email" value="{{ form.get('customer_email', '') }}" maxlength="255"></label>
+    <fieldset class="pickup-fieldset">
+      <legend>Пункт самовывоза</legend>
+      {% for point in points %}
+      <label class="pickup-option">
+        <input type="radio" name="pickup_point" value="{{ point.code }}" {% if form.get('pickup_point') == point.code %}checked{% endif %} required>
+        <span><strong>{{ point.name }}</strong><small>{{ point.address }}<br>{{ point.schedule }}</small></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <label>Комментарий к заказу <textarea name="comment" rows="4" maxlength="2000" placeholder="Удобное время или другие пожелания">{{ form.get('comment', '') }}</textarea></label>
+    <button class="store-button" type="submit">Оформить заказ</button>
+    <p class="form-note">Менеджер подтвердит наличие, стоимость и готовность заказа. Оплата не списывается автоматически.</p>
+  </form>
+  <aside class="order-summary">
+    <h2>Ваш заказ</h2>
+    {% for item in items %}<div class="summary-row"><span>{{ item.name }} × {{ item.quantity }}</span><strong>{{ '%.2f'|format(item.line_total) }} Br</strong></div>{% endfor %}
+    <div class="summary-total"><span>Итого</span><strong>{{ '%.2f'|format(total) }} Br</strong></div>
+  </aside>
+</div>
+{% endblock %}

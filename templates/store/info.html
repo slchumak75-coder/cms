@@ -1,0 +1,22 @@
+{% extends "store/base.html" %}
+{% block title %}{{ title }} — СТРОЙМАРКЕТ{% endblock %}
+{% block content %}
+<article class="info-page">
+  <h1>{{ title }}</h1>
+  {% for paragraph in paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
+  {% if points %}
+  <div class="pickup-points">
+    {% for point in points %}
+    <section>
+      <h2>{{ point.name }}</h2>
+      <p>{{ point.address }}</p>
+      <p>{{ point.schedule }}</p>
+      {% if point.map_embed_url %}<iframe class="pickup-map" src="{{ point.map_embed_url }}" title="Яндекс Карта — {{ point.name }}" loading="lazy" allowfullscreen></iframe>{% endif %}
+      {% if point.map_url %}<a class="store-text-link" href="{{ point.map_url }}" target="_blank" rel="noopener noreferrer">Открыть в Яндекс Картах ↗</a>{% endif %}
+    </section>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <a class="store-text-link" href="{{ url_for('store.index') }}">← Вернуться в каталог</a>
+</article>
+{% endblock %}

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#16324a">
+  <title>{% block title %}СТРОЙМАРКЕТ{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='store.css', v='card-layout-5') }}">
+</head>
+<body>
+  <div class="store-demo-banner">Локальный прототип для тестирования · текущий сайт не изменён</div>
+  <header class="store-header">
+    <div class="store-header-inner">
+      <a class="store-logo" href="{{ url_for('store.index') }}">
+        <span class="store-logo-mark">С</span>
+        <span><strong>СТРОЙМАРКЕТ</strong><small>материалы для ремонта</small></span>
+      </a>
+      <nav class="store-nav" aria-label="Навигация магазина">
+        <a href="{{ url_for('store.index') }}">Каталог</a>
+        <a href="{{ url_for('store.info', page='delivery') }}">Самовывоз</a>
+        <a href="{{ url_for('store.info', page='contacts') }}">Контакты</a>
+      </nav>
+      <a class="store-cart-link" href="{{ url_for('store.cart') }}">Корзина <span>{{ cart_count }}</span></a>
+    </div>
+  </header>
+  <main class="store-main">{% block content %}{% endblock %}</main>
+  <footer class="store-footer">
+    <div>
+      <strong>СТРОЙМАРКЕТ</strong>
+      <p>Мир и Кореличи · самовывоз после подтверждения заказа</p>
+    </div>
+    <nav aria-label="Информация">
+      <a href="{{ url_for('store.info', page='about') }}">О магазине</a>
+      <a href="{{ url_for('store.info', page='delivery') }}">Доставка</a>
+      <a href="{{ url_for('store.info', page='payment') }}">Оплата</a>
+      <a href="{{ url_for('store.info', page='contacts') }}">Контакты</a>
+    </nav>
+    <nav aria-label="CMS">
+      <a href="{{ url_for('admin.orders') }}">Заказы CMS</a>
+      <a href="{{ url_for('index') }}">Админ-панель CMS</a>
+    </nav>
+  </footer>
+</body>
+</html>

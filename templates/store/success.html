@@ -1,0 +1,17 @@
+{% extends "store/base.html" %}
+{% block title %}Заказ оформлен — СТРОЙМАРКЕТ{% endblock %}
+{% block content %}
+<section class="order-success">
+  <span class="success-mark">✓</span>
+  <h1>Заказ оформлен</h1>
+  <p>Номер заказа: <strong>{{ order.order_number }}</strong></p>
+  <p>Теперь он виден в административной панели CMS в разделе «Заказы».</p>
+  <div class="success-details">
+    <p><strong>Пункт выдачи:</strong> {{ order.pickup_name }}</p>
+    <p>{{ order.pickup_address }}</p>
+    <p><strong>Итого:</strong> {{ '%.2f'|format(order.total) }} Br</p>
+  </div>
+  <p>Менеджер подтвердит наличие и готовность заказа. Перед поездкой уточните время получения.</p>
+  <a class="store-button" href="{{ url_for('store.index') }}">Вернуться в каталог</a>
+</section>
+{% endblock %}

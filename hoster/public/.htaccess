@@ -1,10 +1,12 @@
 Options -Indexes
-DirectoryIndex index.html index.php
+DirectoryIndex index.php
 AddDefaultCharset utf-8
 
 RewriteEngine On
-# Existing HTML/CSS/JS files are served directly. API routes go to the PHP
-# front controller; no Python or Node process is required.
+# The old catalog HTML is only rendered after admin authentication.
+RewriteRule ^index\.html$ index.php [QSA,L]
+# Existing CSS/JS/images are served directly. All other routes go to PHP;
+# no Python or Node process is required.
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^ index.php [QSA,L]

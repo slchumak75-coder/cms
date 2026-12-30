@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#152039">
+  <meta name="csrf-token" content="{{CSRF_TOKEN}}">
   <title>Каталог — CMS</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
@@ -28,6 +29,10 @@
           <span>Товары</span>
           <span class="nav-count" id="nav-product-count">—</span>
         </button>
+        <a class="nav-item" href="/admin/orders">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6zM9 7h6M9 11h6M9 15h4"/></svg>
+          <span>Заказы</span>
+        </a>
         <button class="nav-item" data-view="categories">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4V4Zm10 0h6v6h-6V4ZM4 14h6v6H4v-6Zm10 0h6v6h-6v-6Z"/></svg>
           <span>Категории</span>

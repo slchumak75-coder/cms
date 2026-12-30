@@ -73,3 +73,59 @@ CREATE TABLE IF NOT EXISTS settings (
 
 INSERT INTO settings (`key`, `value`) VALUES ('max_products', '5000')
 ON DUPLICATE KEY UPDATE `value` = '5000';
+
+-- Full PHP storefront: pickup points and orders are separate from the catalog.
+CREATE TABLE IF NOT EXISTS pickup_points (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    code VARCHAR(100) NOT NULL UNIQUE,
+    name VARCHAR(255) NOT NULL,
+    address TEXT NOT NULL,
+    schedule TEXT NOT NULL,
+    phone VARCHAR(100) NOT NULL DEFAULT '',
+    phone_href VARCHAR(100) NOT NULL DEFAULT '',
+    map_url TEXT NULL,
+    map_embed_url TEXT NULL,
+    PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS orders (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_number VARCHAR(100) NOT NULL UNIQUE,
+    customer_name VARCHAR(120) NOT NULL,
+    customer_phone VARCHAR(100) NOT NULL,
+    customer_email VARCHAR(255) NOT NULL DEFAULT '',
+    pickup_point_id BIGINT UNSIGNED NOT NULL,
+    comment TEXT NOT NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'new',
+    total DECIMAL(14,2) NOT NULL DEFAULT 0,
+    delivery_cost DECIMAL(14,2) NULL,
+    delivery_note TEXT NOT NULL,
+    order_type VARCHAR(32) NOT NULL DEFAULT 'order',
+    customer_token CHAR(64) NOT NULL UNIQUE,
+    contact_channels TEXT NOT NULL,
+    contact_details TEXT NOT NULL,
+    payment_method VARCHAR(32) NOT NULL DEFAULT 'store',
+    confirmed_at TIMESTAMP NULL,
+    confirmed_pickup_point_id BIGINT UNSIGNED NULL,
+    confirmed_pickup_name VARCHAR(255) NOT NULL DEFAULT '',
+    confirmed_pickup_address TEXT NULL,
+    link_sent_at TIMESTAMP NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_orders_status (status),
+    KEY idx_orders_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS order_items (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_id BIGINT UNSIGNED NOT NULL,
+    product_id BIGINT UNSIGNED NULL,
+    sku VARCHAR(191) NOT NULL,
+    name VARCHAR(512) NOT NULL,
+    quantity INT NOT NULL,
+    unit_price DECIMAL(14,2) NOT NULL DEFAULT 0,
+    line_total DECIMAL(14,2) NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    KEY idx_order_items_order (order_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

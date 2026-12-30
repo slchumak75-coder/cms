@@ -104,6 +104,8 @@
 
   async function api(url, options = {}) {
     const config = { ...options, headers: { ...(options.headers || {}) } };
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+    if (csrfToken) config.headers['X-CSRF-Token'] = csrfToken;
     if (config.body && !(config.body instanceof FormData) && !config.headers['Content-Type']) {
       config.headers['Content-Type'] = 'application/json';
     }

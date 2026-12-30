@@ -15,8 +15,10 @@ data/
 *.db-shm
 *.db-wal
 
-# Local MySQL credentials for the Hoster.by deployment
+# Local credentials and runtime data for the Hoster.by deployment
 hoster/config/database.php
+hoster/config/config.php
+hoster/storage/
 
 # OS / editors
 .DS_Store

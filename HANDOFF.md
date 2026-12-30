@@ -1010,3 +1010,16 @@ HTTP-проверки `/store/product/1382` и `/static/store.css?v=card-layout-
 - `static/store.css`, `templates/store/base.html`: добавлены компактные стили выбора и поля суммы; версия public assets — `store-ui-70`.
 - `tests/test_admin_order_stats.py`: проверены отсутствие нижнего блока, наличие выбора над «Итого», связь формы со статусом и сохранение позиций/итогов. Полный suite: **69 тестов OK**; Python/JS checks, Node-сценарий переключения и `git diff --check` проходят.
 - Live Preview `website-81ac84e1` (PID **724051**) на `0.0.0.0:5004`: `/admin/orders`, `/store/`, CSS `store-ui-70` и `orders.js?v=orders-3` вернули HTTP 200. Живой HTML всех **11** карточек не содержит нижнего блока, а выбор доставки находится над «Итого»; все select статуса связаны с правильными формами. Backend, API и данные не изменялись: **11 заказов, 12 позиций, 1978 товаров**. Браузерная визуальная проверка не выполнялась. `hoster/` не изменялся.
+
+## 90. Полная PHP-версия магазина для Hoster.by (2026-12-28)
+
+Пользователь выбрал вариант **«весь магазин»**: каталог, витрина, корзина, заказы и админка должны работать на PHP на хостинге, а на компьютере достаточно браузера.
+
+- `hoster/src/`: добавлены единые настройки `Config`, MySQL/SQLite-подключение `Database`, схема `Schema`, сессии/CSRF/auth `Security` и бизнес-логика `Shop`.
+- `hoster/public/index.php`: добавлены маршруты `/store/`, `/admin/login`, `/admin/orders`, `/admin/catalog` и защищённые API. Старый PHP-каталог и XLSX-импорт сохранены; Python-код и его база не изменялись.
+- `hoster/templates/` и `hoster/public/static/`: добавлены витрина, оформление заказа, success-страница, админка заказов, адаптивные стили и браузерные функции копирования/смены доставки.
+- `hoster/database/schema.sql`: добавлены таблицы `pickup_points`, `orders` и `order_items` для отдельной PHP/MySQL-базы.
+- `hoster/config/config.php.example`: добавлены примеры app/DB/admin/mail/contacts/payment/cron настроек без реальных секретов. Реальные `config.php`, `database.php` и `hoster/storage/` исключены из Git.
+- `hoster/tests/store_smoke.php`: проверены обычный заказ, токен покупателя, бесплатная доставка, предзаказ, подтверждение и повторный POST с `409`.
+- Проверки: PHP 8.3 WASM синтаксис **24 файлов OK**; старый catalog smoke **1 978 товаров OK**; новый store smoke **OK**; HTTP smoke витрины/товара/корзины/success/admin/API/login **OK**. Python suite не изменялся.
+- Реальная загрузка на Hoster.by, боевой MySQL, HTTPS и SMTP/CRON не тестировались: доступа к hosting-аккаунту нет. Подробная инструкция — `hoster/README.md`.

@@ -355,6 +355,19 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
 .admin-contact-channels > strong { flex: 0 0 auto; }
 .admin-contact-channels .admin-contact-channel { flex-wrap: nowrap; }
 .admin-contact-channel + .admin-contact-channel::before { content: " · "; }
+/* Give every customer detail row the same height and center its content. */
+.admin-order-grid .admin-order-customer {
+  display: grid;
+  grid-auto-rows: minmax(28px, auto);
+  align-items: center;
+  row-gap: 4px;
+}
+.admin-order-grid .admin-order-customer > p { margin: 0; }
+.admin-order-grid .admin-order-customer > p:not(.admin-order-confirmed) {
+  display: flex;
+  align-items: center;
+}
+.admin-order-grid .admin-order-customer > .admin-order-pickup { align-items: center; }
 .admin-order-comment { margin: 6px 0; padding: 7px 9px; border-radius: 7px; background: var(--store-paper); }
 .admin-order > h3 { margin: 8px 0 4px; font-size: 15px; }
 .admin-order-items { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; line-height: 1.35; }

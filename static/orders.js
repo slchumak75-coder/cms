@@ -70,12 +70,14 @@
     document.querySelectorAll('[data-delivery-choice]').forEach(choice => {
       const mode = choice.querySelector('[data-delivery-mode]');
       const amount = choice.querySelector('[data-delivery-amount]');
+      const control = choice.querySelector('.admin-delivery-control');
       const saveStatus = choice.querySelector('[data-delivery-save-status]');
       const statusSelect = document.querySelector(`select[form="${choice.id}"]`);
-      if (!mode || !amount) return;
+      if (!mode || !amount || !control) return;
 
       const sync = () => {
         const isFree = mode.value === 'free';
+        control.classList.toggle('is-amount', !isFree);
         if (isFree) {
           if (!amount.hidden && amount.value !== '0') {
             amount.dataset.amountValue = amount.value;

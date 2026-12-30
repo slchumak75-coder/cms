@@ -252,8 +252,28 @@ final class ProductRepository
         return $this->find($id);
     }
 
+    /** Embedded XLSX image bytes for /api/products/<id>/image, if any. */
+    public function getProductImage(int $id): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT mime_type, data FROM product_images WHERE product_id = ?');
+        $statement->execute([$id]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return null;
+        }
+        return ['mime_type' => (string)$row['mime_type'], 'data' => (string)$row['data']];
+    }
+
     public function delete(int $id): bool
     {
+        // Best effort: old databases created before product_images existed
+        // must still delete products. Fresh schemas also have ON DELETE CASCADE.
+        try {
+            $imageStatement = $this->pdo->prepare('DELETE FROM product_images WHERE product_id = ?');
+            $imageStatement->execute([$id]);
+        } catch (PDOException $error) {
+            // Table not created yet — nothing to clean up.
+        }
         $statement = $this->pdo->prepare('DELETE FROM products WHERE id = ?');
         $statement->execute([$id]);
         return $statement->rowCount() > 0;

@@ -49,6 +49,21 @@ CREATE TABLE IF NOT EXISTS products (
     KEY idx_products_updated_at (updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Embedded XLSX images (suppliers such as Ю-Пласт put PNG files inside the
+-- workbook instead of URLs). Mirrors the Python/SQLite product_images table:
+-- importer.php stores the bytes here and points products.image_url at
+-- /api/products/<id>/image. Re-importing this schema on an existing database
+-- only adds the missing table (IF NOT EXISTS).
+CREATE TABLE IF NOT EXISTS product_images (
+    product_id BIGINT UNSIGNED NOT NULL,
+    mime_type VARCHAR(64) NOT NULL,
+    data MEDIUMBLOB NOT NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (product_id),
+    CONSTRAINT fk_product_images_product
+        FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS imports (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     filename VARCHAR(255) NOT NULL,

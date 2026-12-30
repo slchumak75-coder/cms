@@ -49,9 +49,13 @@ hoster/
 6. Убедитесь, что `.htaccess` загружен и `mod_rewrite` включён. API должен перенаправляться в `public/index.php`. Если для сайта выбран только Nginx без Apache, нужен эквивалентный rewrite rule в конфигурации Nginx или обратитесь в поддержку hosting.
 7. Откройте `https://ваш-домен/api/health`. Должен вернуться JSON с `"ok": true` и `"database": "mysql"`.
 8. В разделе **Импорт XLSX** загрузите исходные файлы по очереди:
-   - `ООО_ТД_Комплект_(окончательно).xlsx` — ожидается 1 650 созданных;
-   - `Ю-Пласт общий загрузочный файл.xlsx` — ожидается ещё 328 созданных.
-9. Проверьте `/api/dashboard`: всего должно быть **1 978 товаров**, лимит — 5 000.
+   - `ООО_ТД_Комплект_(окончательно).xlsx` — ожидается 1 650 созданных, картинок 0 (у ТД внешние URL);
+   - `Ю-Пласт общий загрузочный файл.xlsx` — ожидается ещё 328 созданных и **328 встроенных картинок** (`images_imported=328`, хранятся в `product_images`, отдаются с `/api/products/<id>/image`).
+9. Проверьте `/api/dashboard`: всего должно быть **1 978 товаров**, лимит — 5 000, `missing_image` = **6** (только строки ТД без исходной ссылки).
+
+> Если база была создана схемой без таблицы `product_images` (версии до
+> 2026-12-30), сначала повторно импортируйте актуальный `database/schema.sql`
+> в существующую базу (он только добавит таблицу), затем повторно импортируйте XLSX Ю-Пласта.
 
 Можно использовать переменные окружения `CMS_DB_HOST`, `CMS_DB_PORT`, `CMS_DB_NAME`, `CMS_DB_USER`, `CMS_DB_PASSWORD`, `CMS_MAX_PRODUCTS` вместо заполнения config файла, если панель их поддерживает.
 
@@ -70,6 +74,7 @@ Frontend использует те же routes, что и Flask-версия:
 
 - `GET /api/health`, `/api/dashboard`, `/api/facets`;
 - `GET|POST /api/products`, `GET|PUT|DELETE /api/products/<id>`;
+- `GET /api/products/<id>/image` — картинка, встроенная в XLSX поставщика (таблица `product_images`);
 - `POST /api/import` (multipart `file`);
 - `GET /api/imports`;
 - `GET /api/export?format=csv|json`;
@@ -85,13 +90,25 @@ php hoster/tests/smoke.php
 
 Тест использует временную in-memory SQLite-базу и не требует MySQL-credentials. Он проверяет реальные XLSX, повторный импорт, поиск, CRUD и dashboard.
 
+## Локально на OSPanel (Windows)
+
+Та же папка `hoster/` ставится в OSPanel как локальный сайт: домен с
+document root **`hoster\public`**, Apache + PHP 8.2/8.3 + MySQL 8.0,
+база и схема — через phpMyAdmin, доступы — в `config/database.php`
+(host лучше `127.0.0.1`), лимиты PHP (`upload_max_filesize`,
+`post_max_size`, `max_execution_time`, `memory_limit`) поднять под импорт.
+Пошагово с чек-листом и таблицей ошибок: [`docs/OSPANEL.md`](../docs/OSPANEL.md)
+в корне репозитория (при загрузке одного только `hoster/` на сервер этот
+файл не нужен — шаги выше самодостаточны).
+
 ## Проверки выполнены в sandbox
 
 - Все PHP-файлы успешно разобраны PHP Parser.
 - Нативный XLSX importer прочитал оба реальных файла: 1 650 и 328 записей; пустых строк учтено 31 и 0 соответственно.
 - Excel-dates преобразуются в ISO: проверено значение `2026-12-23T00:00:00`.
 - Полный цикл импорта, повторного импорта, поиска, CRUD и dashboard проверен на временной SQLite-схеме через PHP WebAssembly: итого 1 978, повторная загрузка не создаёт дубликаты.
-- Реальное подключение к MySQL и `.htaccess` на Hoster.by здесь не тестировались: нет credentials и PHP/MySQL server в sandbox. Обязательно сделайте smoke test на тестовой базе перед переносом production данных.
+- Повторная проверка 2026-12-30 (PHP 8.3 Wasm, `@php-wasm/node`): smoke-тест расширен встроенными картинками — импортировано **328** PNG Ю-Пласта, `missing_image = 6`; HTTP-роутинг `public/index.php` прогнан на временной SQLite-копии (health/dashboard/поиск/карточка/роут картинки/404/экспорт — OK); `schema.sql` загружен после механического перевода в SQLite-DDL.
+- Реальное подключение к MySQL, `.htaccess` на Hoster.by/OSPanel и браузерная multipart-загрузка здесь не тестировались: нет credentials, Windows/OSPanel и PHP/MySQL server в sandbox. Обязательно сделайте smoke test на тестовой базе перед переносом production данных (для OSPanel — чек-лист в `docs/OSPANEL.md`).
 
 ## Безопасность
 

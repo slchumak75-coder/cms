@@ -77,6 +77,9 @@ final class XlsxImporter
 
         $created = 0;
         $updated = 0;
+        $imagesImported = 0;
+        $imageUpsert = null;
+        $imageUrlUpdate = null;
         $this->pdo->beginTransaction();
         try {
             $find = $this->pdo->prepare('SELECT id FROM products WHERE sku = ?');
@@ -91,8 +94,9 @@ final class XlsxImporter
             );
             foreach ($records as $record) {
                 $find->execute([$record['sku']]);
-                $exists = (bool)$find->fetch();
-                if ($exists) {
+                $found = $find->fetch(PDO::FETCH_ASSOC);
+                if ($found) {
+                    $productId = (int)$found['id'];
                     $values = [];
                     foreach ($updateFields as $field) {
                         $values[] = $record[$field] ?? null;
@@ -106,8 +110,34 @@ final class XlsxImporter
                         $values[] = $record[$field] ?? null;
                     }
                     $insert->execute($values);
+                    $productId = (int)$this->pdo->lastInsertId();
                     $existing[$record['sku']] = true;
                     $created++;
+                }
+                // Embedded XLSX image (only attached by parseRows when the
+                // cell has no URL): store the bytes once, then point
+                // image_url at the serving route — same as the Python version.
+                $embedded = $record['_embedded_image'] ?? null;
+                if (is_array($embedded)) {
+                    if ($imageUpsert === null) {
+                        $driver = (string)$this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+                        $imageUpsert = $driver === 'sqlite'
+                            ? $this->pdo->prepare(
+                                'INSERT INTO product_images (product_id, mime_type, data, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) '
+                                . 'ON CONFLICT(product_id) DO UPDATE SET mime_type = excluded.mime_type, data = excluded.data, updated_at = CURRENT_TIMESTAMP'
+                            )
+                            : $this->pdo->prepare(
+                                'INSERT INTO product_images (product_id, mime_type, data, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) '
+                                . 'ON DUPLICATE KEY UPDATE mime_type = VALUES(mime_type), data = VALUES(data), updated_at = CURRENT_TIMESTAMP'
+                            );
+                        $imageUrlUpdate = $this->pdo->prepare('UPDATE products SET image_url = ? WHERE id = ?');
+                    }
+                    $imageUpsert->bindValue(1, $productId, PDO::PARAM_INT);
+                    $imageUpsert->bindValue(2, $embedded['mime_type']);
+                    $imageUpsert->bindValue(3, $embedded['data'], PDO::PARAM_LOB);
+                    $imageUpsert->execute();
+                    $imageUrlUpdate->execute(['/api/products/' . $productId . '/image', $productId]);
+                    $imagesImported++;
                 }
             }
             $status = $stats['skipped_count'] > 0 ? 'completed_with_errors' : 'completed';
@@ -131,6 +161,7 @@ final class XlsxImporter
         $stats['import_id'] = $importId;
         $stats['created_count'] = $created;
         $stats['updated_count'] = $updated;
+        $stats['images_imported'] = $imagesImported;
         $stats['status'] = $status;
         $stats['projected_count'] = $projected;
         return $stats;
@@ -172,7 +203,13 @@ final class XlsxImporter
                     continue;
                 }
                 [$headerRow, $fields] = $header;
-                return $this->parseRows($rows, $headerRow, $fields, $filename, (string)$sheet->getAttribute('name'));
+                $imageColumn = array_search('image_url', $fields, true);
+                $embeddedImages = $this->readEmbeddedImages(
+                    $zip,
+                    $worksheetPath,
+                    $imageColumn === false ? null : (int)$imageColumn
+                );
+                return $this->parseRows($rows, $headerRow, $fields, $filename, (string)$sheet->getAttribute('name'), $embeddedImages);
             }
             throw new CmsException('Не найдена строка заголовков. Нужны колонки «Артикул» и «Наименование».');
         } finally {
@@ -289,7 +326,7 @@ final class XlsxImporter
         return null;
     }
 
-    private function parseRows(array $rows, int $headerRow, array $fields, string $filename, string $sheet): array
+    private function parseRows(array $rows, int $headerRow, array $fields, string $filename, string $sheet, array $embeddedImages = []): array
     {
         $rawHeaders = [];
         foreach ($rows[$headerRow] as $index => $value) {
@@ -345,7 +382,12 @@ final class XlsxImporter
             }
             $seen[$sku] = true;
             try {
-                $records[] = Product::fromCanonical($values, $filename, $rowNumber, $raw);
+                $product = Product::fromCanonical($values, $filename, $rowNumber, $raw);
+                // Excel row number -> embedded image, only when the cell has no URL.
+                if (isset($embeddedImages[$rowNumber]) && trim((string)$product['image_url']) === '') {
+                    $product['_embedded_image'] = $embeddedImages[$rowNumber];
+                }
+                $records[] = $product;
             } catch (Throwable $error) {
                 $skipped++;
                 $this->addError($errors, $rowNumber, $error->getMessage());
@@ -359,9 +401,175 @@ final class XlsxImporter
             'blank_rows' => $blankRows,
             'valid_rows' => count($records),
             'skipped_count' => $skipped,
+            'embedded_images' => count(array_filter($records, static fn($r) => isset($r['_embedded_image']))),
             'errors' => $errors,
         ];
         return [$records, $stats];
+    }
+
+    /**
+     * Embedded images for the image column: {excel_row: {mime_type, data}}.
+     * Port of xlsx_images.read_embedded_images() from the Python version.
+     * Returns [] when the workbook has no drawing (e.g. ТД Комплект URLs).
+     */
+    private function readEmbeddedImages(ZipArchive $zip, string $sheetPath, ?int $imageColumn): array
+    {
+        if ($imageColumn === null || $imageColumn < 0) {
+            return [];
+        }
+        try {
+            $sheet = $this->xml($zip, $sheetPath);
+            $sheetXPath = new DOMXPath($sheet);
+            $drawingNode = $sheetXPath->query('//*[local-name()="drawing"]')->item(0);
+            if (!$drawingNode instanceof DOMElement) {
+                return [];
+            }
+            $drawingId = $drawingNode->getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+            if ($drawingId === '') {
+                $drawingId = $drawingNode->getAttribute('r:id');
+            }
+            $sheetRels = $this->relationships($zip, $this->relsPart($sheetPath));
+            $drawingTarget = $sheetRels[$drawingId] ?? '';
+            if ($drawingTarget === '') {
+                return [];
+            }
+            $drawingPart = $this->resolveTarget($sheetPath, $drawingTarget);
+            if ($zip->locateName($drawingPart) === false) {
+                return [];
+            }
+            $drawing = $this->xml($zip, $drawingPart);
+            $drawingXPath = new DOMXPath($drawing);
+            $drawingRels = $this->relationships($zip, $this->relsPart($drawingPart));
+
+            $images = [];
+            foreach ($drawingXPath->query('//*[local-name()="blip"]') as $blip) {
+                if (!$blip instanceof DOMElement) {
+                    continue;
+                }
+                // Walk up to the anchor element that also holds <from>.
+                $anchor = $blip;
+                $from = null;
+                while ($anchor !== null) {
+                    $candidate = $anchor instanceof DOMElement
+                        ? (new DOMXPath($anchor->ownerDocument))->query('./*[local-name()="from"]', $anchor)->item(0)
+                        : null;
+                    if ($candidate !== null) {
+                        $from = $candidate;
+                        break;
+                    }
+                    $anchor = $anchor->parentNode;
+                }
+                if ($from === null) {
+                    continue;
+                }
+                $rowText = '';
+                $colText = '';
+                foreach ($from->childNodes as $child) {
+                    if ($child instanceof DOMElement && $child->localName === 'row') {
+                        $rowText = trim($child->textContent);
+                    } elseif ($child instanceof DOMElement && $child->localName === 'col') {
+                        $colText = trim($child->textContent);
+                    }
+                }
+                if ($rowText === '' || $colText === '' || !ctype_digit(ltrim($rowText, '-')) || !ctype_digit(ltrim($colText, '-'))) {
+                    continue;
+                }
+                $row = (int)$rowText + 1; // drawing rows are 0-based
+                $column = (int)$colText;
+                if ($column !== $imageColumn || isset($images[$row])) {
+                    continue;
+                }
+                $embed = $blip->getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+                if ($embed === '') {
+                    $embed = $blip->getAttribute('r:embed');
+                }
+                $target = $drawingRels[$embed] ?? '';
+                if ($target === '') {
+                    continue;
+                }
+                $imagePart = $this->resolveTarget($drawingPart, $target);
+                $data = $zip->getFromName($imagePart);
+                if ($data === false || $data === '') {
+                    continue;
+                }
+                $mimeType = $this->imageMimeType($data);
+                if ($mimeType === null) {
+                    continue;
+                }
+                $images[$row] = ['mime_type' => $mimeType, 'data' => $data];
+            }
+            return $images;
+        } catch (Throwable $error) {
+            // A malformed/absent drawing must not break text import:
+            // the Python version behaves the same way for missing parts.
+            return [];
+        }
+    }
+
+    private function relationships(ZipArchive $zip, string $relsPath): array
+    {
+        if ($zip->locateName($relsPath) === false) {
+            return [];
+        }
+        $document = $this->xml($zip, $relsPath);
+        $map = [];
+        foreach ((new DOMXPath($document))->query('//*[local-name()="Relationship"]') as $relationship) {
+            $id = $relationship->getAttribute('Id');
+            $target = $relationship->getAttribute('Target');
+            if ($id !== '' && $target !== '') {
+                $map[$id] = $target;
+            }
+        }
+        return $map;
+    }
+
+    private function relsPart(string $part): string
+    {
+        $dir = str_replace('\\', '/', dirname($part));
+        return ($dir === '.' ? '' : $dir . '/') . '_rels/' . basename($part) . '.rels';
+    }
+
+    private function resolveTarget(string $sourcePart, string $target): string
+    {
+        $target = str_replace('\\', '/', $target);
+        if (str_starts_with($target, '/')) {
+            $path = ltrim($target, '/');
+        } else {
+            $dir = str_replace('\\', '/', dirname($sourcePart));
+            $path = ($dir === '.' ? '' : $dir . '/') . $target;
+        }
+        $parts = [];
+        foreach (explode('/', $path) as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+            if ($part === '..') {
+                array_pop($parts);
+            } else {
+                $parts[] = $part;
+            }
+        }
+        return implode('/', $parts);
+    }
+
+    private function imageMimeType(string $data): ?string
+    {
+        if (str_starts_with($data, "\x89PNG\r\n\x1a\n")) {
+            return 'image/png';
+        }
+        if (str_starts_with($data, "\xff\xd8\xff")) {
+            return 'image/jpeg';
+        }
+        if (str_starts_with($data, 'GIF87a') || str_starts_with($data, 'GIF89a')) {
+            return 'image/gif';
+        }
+        if (strlen($data) >= 12 && substr($data, 0, 4) === 'RIFF' && substr($data, 8, 4) === 'WEBP') {
+            return 'image/webp';
+        }
+        if (str_starts_with($data, 'BM')) {
+            return 'image/bmp';
+        }
+        return null;
     }
 
     private function addError(array &$errors, int $row, string $message): void

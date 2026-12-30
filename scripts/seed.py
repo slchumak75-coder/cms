@@ -52,7 +52,7 @@ def seed_if_empty(app) -> dict[str, Any]:
         # The bundled initial catalog is the starting public shop.  Later
         # uploads through /api/import remain reviewable until publish_catalog.
         if reports:
-            publish_catalog()
+            publish_catalog(scope="all")
         return {
             "imported": len(reports),
             "total": scalar("SELECT COUNT(*) FROM products"),

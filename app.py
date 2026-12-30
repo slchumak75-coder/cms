@@ -35,6 +35,7 @@ from importer import (
     product_from_row,
 )
 from catalog_publication import (
+    PublicationError,
     clear_catalog,
     mark_staged,
     publication_status,
@@ -504,8 +505,31 @@ def publication():
 @api.post("/publish")
 @api.post("/site/publish")
 def publish_site():
+    payload = request.get_json(silent=True)
+    if payload is None:
+        if request.form:
+            payload = request.form.to_dict()
+        elif request.data:
+            return _error("Некорректный JSON с параметрами публикации")
+        else:
+            payload = {}
+    if not isinstance(payload, dict):
+        return _error("Ожидается JSON с параметрами публикации")
+    raw_import_id = payload.get("import_id", request.args.get("import_id"))
+    import_id = None
+    if raw_import_id not in (None, ""):
+        try:
+            import_id = int(raw_import_id)
+        except (TypeError, ValueError):
+            return _error("Некорректный номер импорта")
+        if import_id <= 0:
+            return _error("Некорректный номер импорта")
     try:
-        return jsonify(publish_catalog())
+        # Full-catalog publication is reserved for initial seeding.  The
+        # admin API always publishes the selected/latest workbook instead.
+        return jsonify(publish_catalog(import_id=import_id))
+    except PublicationError as error:
+        return _error(str(error), 400)
     except Exception as error:
         current_app.logger.exception("Catalog publication failed")
         return _error(f"Не удалось выгрузить каталог на сайт: {error}", 500)

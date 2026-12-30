@@ -399,6 +399,12 @@
     const lastPublished = publication.last_published_at
       ? `Последняя публикация: ${fmtDate(publication.last_published_at)}`
       : 'Публикация ещё не выполнялась';
+    const nextImport = publication.next_import;
+    const publishHint = nextImport
+      ? nextImport.products_linked === 0
+        ? `Последний импорт «${nextImport.filename}» требует повторной загрузки: точная связь с товарами не восстановлена автоматически.`
+        : `По умолчанию будет выгружен файл «${nextImport.filename}». Файл можно выбрать в истории импорта.`
+      : 'Импортов нет — будет выгружен весь каталог CMS.';
     return `
       <section class="panel publication-panel">
         <div class="panel-header"><div><h3 class="panel-title">Публикация каталога</h3><p class="panel-subtitle">Сначала проверьте товары в CMS, затем перенесите их на сайт.</p></div><span class="publication-count">${fmtNumber(siteCount)} на сайте</span></div>
@@ -408,12 +414,12 @@
           <button type="button" class="button button-primary" data-action="publish-site">${icon('upload')} Выгрузить на сайт</button>
           <button type="button" class="button button-danger" data-action="clear-site">${icon('trash')} Очистить сайт</button>
         </div>
-        <p class="form-hint publication-note">Очистка удаляет только товары с сайта. Каталог CMS, заказы и настройки сайта сохраняются.</p>
+        <p class="form-hint publication-note">${esc(publishHint)} Очистка удаляет только товары с сайта. Каталог CMS, заказы и настройки сайта сохраняются.</p>
       </section>`;
   }
 
   function importTemplate() {
-    const history = state.imports.map(item => `<tr><td><div class="import-file" title="${esc(item.filename)}">${esc(item.filename)}</div><div class="import-meta">${esc(fmtDate(item.created_at))}</div></td><td>${fmtNumber(item.created_count)}</td><td>${fmtNumber(item.updated_count)}</td><td>${fmtNumber(item.skipped_count)}</td><td><span class="history-status${item.skipped_count ? ' errors' : ''}">${item.skipped_count ? 'с ошибками' : 'готово'}</span></td></tr>`).join('');
+    const history = state.imports.map(item => `<tr><td><div class="import-file" title="${esc(item.filename)}">${esc(item.filename)}</div><div class="import-meta">${esc(fmtDate(item.created_at))}</div></td><td>${fmtNumber(item.created_count)}</td><td>${fmtNumber(item.updated_count)}</td><td>${fmtNumber(item.skipped_count)}</td><td><span class="history-status${item.skipped_count ? ' errors' : ''}">${item.skipped_count ? 'с ошибками' : 'готово'}</span></td><td><button type="button" class="panel-link" data-action="publish-import" data-id="${item.id}" title="Выгрузить товары этого файла">Выгрузить</button></td></tr>`).join('');
     const result = state.lastImport ? `<div class="selected-file" style="margin-bottom:14px"><div class="file-icon">✓</div><div class="selected-file-info"><strong>Файл загружен в CMS</strong><span>Создано: ${fmtNumber(state.lastImport.created_count)} · обновлено: ${fmtNumber(state.lastImport.updated_count)} · пропущено: ${fmtNumber(state.lastImport.skipped_count)}. Проверьте товары и затем выгрузите их на сайт.</span></div></div>` : '';
     return `
       <div class="page-heading"><div><h2>Импорт каталога</h2><p>Загрузите XLSX с колонками «Артикул» и «Наименование».</p></div><button class="button button-secondary" data-action="download-template">${icon('download')} Шаблон CSV</button></div>
@@ -427,7 +433,7 @@
           <div class="rule-row"><span class="rule-number">4</span><div><strong>Сохраним исходник</strong><p>Исходные значения остаются в поле raw_json для контроля.</p></div></div>
         </div></section>
       </div>
-      <section class="panel"><div class="panel-header"><div><h3 class="panel-title">История импортов</h3><p class="panel-subtitle">Последние 50 операций</p></div></div><div class="table-wrap"><table class="data-table history-table"><thead><tr><th>Файл</th><th>Создано</th><th>Обновлено</th><th>Пропущено</th><th>Статус</th></tr></thead><tbody>${history || '<tr><td colspan="5" class="cell-muted">История пуста</td></tr>'}</tbody></table></div></section>`;
+      <section class="panel"><div class="panel-header"><div><h3 class="panel-title">История импортов</h3><p class="panel-subtitle">Последние 50 операций</p></div></div><div class="table-wrap"><table class="data-table history-table"><thead><tr><th>Файл</th><th>Создано</th><th>Обновлено</th><th>Пропущено</th><th>Статус</th><th>Публикация</th></tr></thead><tbody>${history || '<tr><td colspan="6" class="cell-muted">История пуста</td></tr>'}</tbody></table></div></section>`;
   }
 
   async function renderImport() {
@@ -482,13 +488,16 @@
     }
   }
 
-  async function publishSite() {
-    const buttons = document.querySelectorAll('[data-action="publish-site"]');
+  async function publishSite(importId = null) {
+    const buttons = document.querySelectorAll('[data-action="publish-site"], [data-action="publish-import"]');
     buttons.forEach(button => { button.disabled = true; });
     try {
-      const result = await api('/api/publish', { method: 'POST' });
+      const body = importId === null ? {} : { import_id: importId };
+      const result = await api('/api/publish', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
       state.publication = result;
-      toast(`Каталог выгружен на сайт: ${result.site_count} товаров`);
+      toast(result.import_id
+        ? `Файл «${result.source_filename}» выгружен: ${result.published_count} товаров. Другие импорты не добавлены.`
+        : `Каталог CMS выгружен на сайт: ${result.published_count} товаров`);
       await Promise.all([refreshDashboard(), refreshPublication()]);
       if (state.view === 'import') await renderImport();
       if (state.view === 'products') await renderProducts();
@@ -805,6 +814,7 @@
     if (action === 'clear-file') { state.importFile = null; updateSelectedFile(); }
     if (action === 'start-import') startImport();
     if (action === 'publish-site') publishSite();
+    if (action === 'publish-import') publishSite(Number(element.dataset.id));
     if (action === 'clear-site') clearSite();
   }
 

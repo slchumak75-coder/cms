@@ -139,8 +139,22 @@ CREATE TABLE IF NOT EXISTS imports (
     skipped_count INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'completed',
     errors_json TEXT NOT NULL DEFAULT '[]',
+    -- 1 means import_products is authoritative, including for an empty import.
+    -- Legacy rows remain 0 until they can be linked without guessing from a
+    -- non-unique filename.
+    products_linked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Exact membership of each workbook in the CMS catalog.  A product can belong
+-- to several imports, while a publish operation selects only one workbook.
+CREATE TABLE IF NOT EXISTS import_products (
+    import_id INTEGER NOT NULL REFERENCES imports(id) ON DELETE CASCADE,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    PRIMARY KEY (import_id, product_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_import_products_product ON import_products(product_id);
 
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -309,7 +323,48 @@ def init_db() -> None:
     site_table_existed = db.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'site_products'"
     ).fetchone() is not None
+    import_links_existed = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'import_products'"
+    ).fetchone() is not None
     db.executescript(SCHEMA)
+    import_columns = {row[1] for row in db.execute("PRAGMA table_info(imports)")}
+    if "products_linked" not in import_columns:
+        # Existing databases need an explicit unknown state.  Guessing links
+        # from source_file is unsafe when the same filename was uploaded twice.
+        db.execute(
+            "ALTER TABLE imports ADD COLUMN products_linked INTEGER NOT NULL DEFAULT 0"
+        )
+    if not import_links_existed:
+        # Backfill only an unambiguous legacy filename and only when every
+        # valid row can be accounted for.  Duplicate filenames stay unknown;
+        # publishing one of them must ask for a fresh import, not mix suppliers.
+        db.execute(
+            """
+            INSERT OR IGNORE INTO import_products(import_id, product_id)
+            SELECT i.id, p.id
+            FROM imports i
+            JOIN products p ON p.source_file = i.filename
+            WHERE i.products_linked = 0
+              AND (SELECT COUNT(*) FROM imports other
+                   WHERE other.filename = i.filename) = 1
+            """
+        )
+        db.execute(
+            """
+            UPDATE imports
+            SET products_linked = 1
+            WHERE products_linked = 0
+              AND (
+                valid_rows = 0
+                OR (
+                  (SELECT COUNT(*) FROM imports other
+                   WHERE other.filename = imports.filename) = 1
+                  AND (SELECT COUNT(*) FROM import_products ip
+                       WHERE ip.import_id = imports.id) = valid_rows
+                )
+              )
+            """
+        )
     _ensure_order_columns(db)
     _ensure_pickup_columns(db)
     db.execute(

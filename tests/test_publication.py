@@ -28,7 +28,9 @@ class PublicationWorkflowTestCase(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def upload(self, sku="A-1", name="Черновик", price="10"):
+    def upload(
+        self, sku="A-1", name="Черновик", price="10", filename="review.xlsx"
+    ):
         workbook = openpyxl.Workbook()
         sheet = workbook.active
         sheet.append(["Артикул", "Наименование", "Розничная цена", "Остаток товара"])
@@ -38,7 +40,7 @@ class PublicationWorkflowTestCase(unittest.TestCase):
         output.seek(0)
         response = self.client.post(
             "/api/import",
-            data={"file": (output, "review.xlsx")},
+            data={"file": (output, filename)},
             content_type="multipart/form-data",
         )
         self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
@@ -75,6 +77,94 @@ class PublicationWorkflowTestCase(unittest.TestCase):
         body = self.store_body()
         self.assertNotIn("Черновик", body)
         self.assertIn("Обновлённый черновик", body)
+
+    def test_publish_selects_one_import_even_when_filenames_match(self):
+        first = self.upload(
+            sku="YP-1", name="Товар Ю-Пласт", filename="supplier.xlsx"
+        )
+        second = self.upload(
+            sku="TD-1", name="Товар ТД Комплект", filename="supplier.xlsx"
+        )
+        self.assertNotEqual(first["import_id"], second["import_id"])
+
+        # The latest workbook is the default publish target.  A repeated
+        # filename must not make the other supplier's product eligible.
+        published = self.client.post("/api/publish")
+        self.assertEqual(published.status_code, 200, published.get_data(as_text=True))
+        payload = published.get_json()
+        self.assertEqual(payload["import_id"], second["import_id"])
+        self.assertEqual(payload["published_count"], 1)
+        body = self.store_body()
+        self.assertIn("Товар ТД Комплект", body)
+        self.assertNotIn("Товар Ю-Пласт", body)
+        self.assertEqual(self.client.get("/api/products").get_json()["total"], 2)
+
+        # The history action can publish an older workbook explicitly.
+        old = self.client.post(
+            "/api/publish", json={"import_id": first["import_id"]}
+        )
+        self.assertEqual(old.status_code, 200, old.get_data(as_text=True))
+        self.assertEqual(old.get_json()["published_count"], 1)
+        body = self.store_body()
+        self.assertIn("Товар Ю-Пласт", body)
+        self.assertNotIn("Товар ТД Комплект", body)
+
+        # This is the reported clear -> import -> publish workflow.
+        self.assertEqual(self.client.post("/api/clear-site").status_code, 200)
+        latest = self.client.post("/api/publish")
+        self.assertEqual(latest.status_code, 200, latest.get_data(as_text=True))
+        self.assertEqual(latest.get_json()["import_id"], second["import_id"])
+        body = self.store_body()
+        self.assertIn("Товар ТД Комплект", body)
+        self.assertNotIn("Товар Ю-Пласт", body)
+        self.assertEqual(self.client.get("/api/products").get_json()["total"], 2)
+
+    def test_legacy_duplicate_filename_is_not_guessed(self):
+        first = self.upload(
+            sku="OLD-YP", name="Старый Ю-Пласт", filename="same.xlsx"
+        )
+        self.upload(sku="OLD-TD", name="Старый ТД", filename="same.xlsx")
+        with self.app.app_context():
+            db = get_db()
+            # Simulate a database from before import_products existed.
+            db.execute("DROP TABLE import_products")
+            db.execute("ALTER TABLE imports DROP COLUMN products_linked")
+            db.commit()
+
+        restarted = create_app({"TESTING": True, "DATABASE": self.database})
+        restarted_client = restarted.test_client()
+        with restarted.app_context():
+            db = get_db()
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM import_products").fetchone()[0], 0
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM imports WHERE products_linked = 0"
+                ).fetchone()[0],
+                2,
+            )
+
+        # A filename is not proof of membership when it was uploaded twice.
+        unknown = restarted_client.post(
+            "/api/publish", json={"import_id": first["import_id"]}
+        )
+        self.assertEqual(unknown.status_code, 400)
+        self.assertEqual(
+            restarted_client.get("/api/publication").get_json()["site_count"], 0
+        )
+
+        # A fresh import has exact links and remains publishable.
+        fresh = self.upload(
+            sku="NEW-TD", name="Новый ТД Комплект", filename="new.xlsx"
+        )
+        published = restarted_client.post("/api/publish")
+        self.assertEqual(published.status_code, 200, published.get_data(as_text=True))
+        self.assertEqual(published.get_json()["import_id"], fresh["import_id"])
+        body = restarted_client.get("/store/").get_data(as_text=True)
+        self.assertIn("Новый ТД Комплект", body)
+        self.assertNotIn("Старый Ю-Пласт", body)
+        self.assertNotIn("Старый ТД", body)
 
     def test_cms_edit_after_import_waits_for_publish(self):
         self.upload(name="Опубликованное название")

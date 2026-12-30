@@ -30,6 +30,10 @@ SITE_PRODUCT_COLUMNS = (
 )
 
 
+class PublicationError(ValueError):
+    """The requested import cannot be published."""
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -109,24 +113,27 @@ def _copy_site_image(db, product) -> None:
     )
 
 
-def _replace_site_products(db, published_at: str) -> int:
-    """Replace the public snapshot atomically with the current CMS catalog."""
+def _replace_site_products(db, published_at: str, product_rows=None) -> int:
+    """Replace the public snapshot with the selected CMS products atomically."""
+    if product_rows is None:
+        product_rows = db.execute("SELECT * FROM products ORDER BY id").fetchall()
     columns = ", ".join(SITE_PRODUCT_COLUMNS)
-    # Use the same explicit column list for both operations.  In particular,
-    # do not use SELECT * here: the snapshot has additional image/publication
-    # columns and its schema must remain stable as product fields evolve.
+    placeholders = ", ".join("?" for _ in SITE_PRODUCT_COLUMNS)
     db.execute("DELETE FROM site_product_images")
     db.execute("DELETE FROM site_products")
-    db.execute(
+    db.executemany(
         f"""
         INSERT INTO site_products ({columns}, published_at)
-        SELECT {columns}, ? FROM products
+        VALUES ({placeholders}, ?)
         """,
-        (published_at,),
+        [
+            tuple(product[column] for column in SITE_PRODUCT_COLUMNS) + (published_at,)
+            for product in product_rows
+        ],
     )
-    for product in db.execute("SELECT id, image_url FROM products").fetchall():
+    for product in product_rows:
         _copy_site_image(db, product)
-    return db.execute("SELECT COUNT(*) FROM site_products").fetchone()[0]
+    return len(product_rows)
 
 
 def _upsert_site_product(db, row) -> None:
@@ -147,6 +154,72 @@ def _upsert_site_product(db, row) -> None:
         values,
     )
     _copy_site_image(db, row)
+
+
+def _latest_import(db):
+    return db.execute(
+        "SELECT id, filename, valid_rows, products_linked "
+        "FROM imports ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+
+
+def _products_for_import(db, import_id: int):
+    """Return exactly the products belonging to one workbook.
+
+    New imports have explicit rows in import_products.  Legacy rows are linked
+    during migration only when their filename is unambiguous.  An unknown legacy
+    row is never resolved by filename: doing so could mix two uploaded files.
+    """
+    import_row = db.execute(
+        "SELECT id, filename, valid_rows, products_linked FROM imports WHERE id = ?",
+        (import_id,),
+    ).fetchone()
+    if import_row is None:
+        raise PublicationError("Выбранный импорт не найден")
+    if not import_row["products_linked"]:
+        if import_row["valid_rows"] == 0:
+            return []
+        raise PublicationError(
+            "Для старого импорта с повторным именем файла связь с товарами "
+            "не восстановлена автоматически. Загрузите XLSX заново и опубликуйте "
+            "новый импорт."
+        )
+    return db.execute(
+        """
+        SELECT p.*
+        FROM products p
+        JOIN import_products ip ON ip.product_id = p.id
+        WHERE ip.import_id = ?
+        ORDER BY p.id
+        """,
+        (import_id,),
+    ).fetchall()
+
+
+def _select_products(db, import_id: int | None = None, scope: str | None = None):
+    """Select a workbook, the latest workbook, or the complete CMS catalog.
+
+    The normal button uses the latest import when one exists.  ``scope='all'``
+    is reserved for initial seeding and other explicit full-catalog operations.
+    """
+    if scope not in {None, "all", "import"}:
+        raise PublicationError("Неизвестный режим публикации")
+    if scope == "all":
+        return db.execute("SELECT * FROM products ORDER BY id").fetchall(), None, "all"
+    if import_id is None:
+        if scope == "import":
+            raise PublicationError("Выберите импорт для публикации")
+        latest = _latest_import(db)
+        if latest is None:
+            return db.execute("SELECT * FROM products ORDER BY id").fetchall(), None, "all"
+        import_id = latest["id"]
+    import_row = db.execute(
+        "SELECT id, filename, valid_rows, products_linked FROM imports WHERE id = ?",
+        (import_id,),
+    ).fetchone()
+    if import_row is None:
+        raise PublicationError("Выбранный импорт не найден")
+    return _products_for_import(db, import_id), import_row, "import"
 
 
 def initialize_publication(db, snapshot_existing: bool) -> None:
@@ -199,6 +272,15 @@ def publication_status() -> dict[str, Any]:
     status = _load_status(db) or _default_status()
     cms_count = db.execute("SELECT COUNT(*) FROM products").fetchone()[0]
     site_count = db.execute("SELECT COUNT(*) FROM site_products").fetchone()[0]
+    latest_import = _latest_import(db)
+    next_import = None
+    if latest_import is not None:
+        next_import = {
+            "id": latest_import["id"],
+            "filename": latest_import["filename"],
+            "valid_rows": latest_import["valid_rows"],
+            "products_linked": latest_import["products_linked"],
+        }
     return {
         "ok": True,
         "mode": status.get("mode", "staged"),
@@ -210,6 +292,8 @@ def publication_status() -> dict[str, Any]:
         "last_published_count": status.get("last_published_count", 0),
         "last_cleared_at": status.get("last_cleared_at"),
         "last_cleared_count": status.get("last_cleared_count", 0),
+        "next_import": next_import,
+        "publish_scope": "import" if next_import is not None else "all",
     }
 
 
@@ -244,18 +328,26 @@ def sync_product_to_site(product_id: int, commit: bool = True) -> bool:
     return True
 
 
-def publish_catalog() -> dict[str, Any]:
-    """Publish the complete current CMS catalog to the storefront."""
+def publish_catalog(
+    import_id: int | None = None, scope: str | None = None
+) -> dict[str, Any]:
+    """Publish one workbook, or the complete CMS when explicitly requested."""
     db = get_db()
     published_at = _utc_now()
     try:
-        count = _replace_site_products(db, published_at)
+        product_rows, import_row, publish_scope = _select_products(
+            db, import_id=import_id, scope=scope
+        )
+        count = _replace_site_products(db, published_at, product_rows)
         status = _load_status(db) or _default_status()
         status.update(
             {
                 "mode": "staged",
                 "last_published_at": published_at,
                 "last_published_count": count,
+                "last_publish_scope": publish_scope,
+                "last_publish_import_id": import_row["id"] if import_row else None,
+                "last_publish_filename": import_row["filename"] if import_row else None,
             }
         )
         _save_status(db, status)
@@ -265,6 +357,9 @@ def publish_catalog() -> dict[str, Any]:
         raise
     result = publication_status()
     result["published_count"] = count
+    result["scope"] = publish_scope
+    result["import_id"] = import_row["id"] if import_row else None
+    result["source_filename"] = import_row["filename"] if import_row else None
     return result
 
 

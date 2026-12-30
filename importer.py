@@ -458,6 +458,7 @@ def import_workbook(
     created_count = 0
     updated_count = 0
     images_imported = 0
+    imported_product_ids: list[int] = []
     try:
         for product in records:
             values = [product.get(field) for field in PRODUCT_FIELDS]
@@ -485,6 +486,7 @@ def import_workbook(
                 existing_ids[product["sku"]] = product_id
                 created_count += 1
 
+            imported_product_ids.append(product_id)
             embedded_image = product.get("_embedded_image")
             if embedded_image is not None:
                 db.execute(
@@ -511,8 +513,8 @@ def import_workbook(
             """
             INSERT INTO imports (
                 filename, supplier, rows_read, valid_rows, created_count,
-                updated_count, skipped_count, status, errors_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                updated_count, skipped_count, status, errors_json, products_linked
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
             """,
             (
                 filename,
@@ -526,6 +528,11 @@ def import_workbook(
                 json.dumps(stats["errors"], ensure_ascii=False),
             ),
         )
+        import_id = cursor.lastrowid
+        db.executemany(
+            "INSERT OR IGNORE INTO import_products(import_id, product_id) VALUES (?, ?)",
+            [(import_id, product_id) for product_id in imported_product_ids],
+        )
         db.commit()
     except Exception:
         db.rollback()
@@ -533,7 +540,7 @@ def import_workbook(
 
     stats.update(
         {
-            "import_id": cursor.lastrowid,
+            "import_id": import_id,
             "created_count": created_count,
             "updated_count": updated_count,
             "images_imported": images_imported,

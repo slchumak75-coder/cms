@@ -1,0 +1,13 @@
+<fieldset class="contact-channel-fieldset">
+  <legend>{{ t('channels.legend') }}</legend>
+  <p class="form-note">{{ t('channels.note') }}</p>
+  <div class="contact-channel-options">
+    {% for channel, label in channel_options %}
+    <label class="contact-channel-option">
+      <input type="checkbox" name="contact_channels" value="{{ channel }}" {% if channel in selected_channels %}checked{% endif %}>
+      <span>{{ label }}</span>
+    </label>
+    {% endfor %}
+  </div>
+  {% if not hide_contact_empty_note|default(false) %}<p class="form-note">{{ t('channels.empty_note') }}</p>{% endif %}
+</fieldset>

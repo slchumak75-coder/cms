@@ -6,6 +6,7 @@ which is ignored by git.
 """
 from __future__ import annotations
 
+import secrets
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -91,7 +92,11 @@ CREATE TABLE IF NOT EXISTS pickup_points (
     code TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     address TEXT NOT NULL,
-    schedule TEXT NOT NULL DEFAULT ''
+    schedule TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    phone_href TEXT NOT NULL DEFAULT '',
+    map_url TEXT NOT NULL DEFAULT '',
+    map_embed_url TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -104,6 +109,18 @@ CREATE TABLE IF NOT EXISTS orders (
     comment TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'new',
     total REAL NOT NULL DEFAULT 0,
+    delivery_cost REAL,
+    delivery_note TEXT NOT NULL DEFAULT '',
+    order_type TEXT NOT NULL DEFAULT 'order',
+    customer_token TEXT NOT NULL DEFAULT '',
+    contact_channels TEXT NOT NULL DEFAULT '["sms"]',
+    contact_details TEXT NOT NULL DEFAULT '{}',
+    payment_method TEXT NOT NULL DEFAULT '',
+    confirmed_at TEXT NULL,
+    confirmed_pickup_point_id INTEGER NULL,
+    confirmed_pickup_name TEXT NOT NULL DEFAULT '',
+    confirmed_pickup_address TEXT NOT NULL DEFAULT '',
+    link_sent_at TEXT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -155,21 +172,101 @@ def close_db(_error: BaseException | None = None) -> None:
         connection.close()
 
 
+def _ensure_order_columns(db: sqlite3.Connection) -> None:
+    """Add delivery/preorder fields to databases created by older versions."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(orders)")}
+    additions = {
+        "delivery_cost": "REAL",
+        "delivery_note": "TEXT NOT NULL DEFAULT ''",
+        "order_type": "TEXT NOT NULL DEFAULT 'order'",
+        "customer_token": "TEXT NOT NULL DEFAULT ''",
+        "contact_channels": "TEXT NOT NULL DEFAULT '[\"sms\"]'",
+        "contact_details": "TEXT NOT NULL DEFAULT '{}'",
+        "payment_method": "TEXT NOT NULL DEFAULT ''",
+        "confirmed_at": "TEXT NULL",
+        "confirmed_pickup_point_id": "INTEGER NULL",
+        "confirmed_pickup_name": "TEXT NOT NULL DEFAULT ''",
+        "confirmed_pickup_address": "TEXT NOT NULL DEFAULT ''",
+        "link_sent_at": "TEXT NULL",
+    }
+    for column, definition in additions.items():
+        if column not in columns:
+            db.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
+    # Existing orders were placed before delivery approval was introduced.
+    db.execute(
+        "UPDATE orders SET delivery_cost = 0 "
+        "WHERE order_type = 'order' AND delivery_cost IS NULL"
+    )
+    for row in db.execute("SELECT id FROM orders WHERE customer_token = ''").fetchall():
+        db.execute(
+            "UPDATE orders SET customer_token = ? WHERE id = ?",
+            (secrets.token_hex(32), row["id"]),
+        )
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_customer_token "
+        "ON orders(customer_token)"
+    )
+
+
+def _ensure_pickup_columns(db: sqlite3.Connection) -> None:
+    """Migrate pickup contact/map fields without changing existing orders."""
+    from site_content import DEFAULT_PICKUP_POINTS
+
+    columns = {row[1] for row in db.execute("PRAGMA table_info(pickup_points)")}
+    additions = {
+        "phone": "TEXT NOT NULL DEFAULT ''",
+        "phone_href": "TEXT NOT NULL DEFAULT ''",
+        "map_url": "TEXT NOT NULL DEFAULT ''",
+        "map_embed_url": "TEXT NOT NULL DEFAULT ''",
+    }
+    added = False
+    for column, definition in additions.items():
+        if column not in columns:
+            db.execute(f"ALTER TABLE pickup_points ADD COLUMN {column} {definition}")
+            added = True
+    if added:
+        # Only fill values introduced by this migration.  A deliberately blank
+        # value on a later database must stay blank after a restart.
+        for point in DEFAULT_PICKUP_POINTS:
+            db.execute(
+                """UPDATE pickup_points SET
+                   phone = CASE WHEN phone = '' THEN ? ELSE phone END,
+                   phone_href = CASE WHEN phone_href = '' THEN ? ELSE phone_href END,
+                   map_url = CASE WHEN map_url = '' THEN ? ELSE map_url END,
+                   map_embed_url = CASE WHEN map_embed_url = '' THEN ? ELSE map_embed_url END
+                   WHERE code = ?""",
+                (
+                    point["phone"], point["phone_href"], point["map_url"],
+                    point["map_embed_url"], point["code"],
+                ),
+            )
+
+
 def init_db() -> None:
+    from site_content import DEFAULT_PICKUP_POINTS, ensure_site_content
+
     db = get_db()
     db.executescript(SCHEMA)
+    _ensure_order_columns(db)
+    _ensure_pickup_columns(db)
     db.execute(
         "INSERT OR IGNORE INTO settings(key, value) VALUES('max_products', ?)",
         (str(current_app.config["MAX_PRODUCTS"]),),
     )
     db.executemany(
-        """INSERT OR IGNORE INTO pickup_points(code, name, address, schedule)
-           VALUES (?, ?, ?, ?)""",
+        """INSERT OR IGNORE INTO pickup_points
+           (code, name, address, schedule, phone, phone_href, map_url, map_embed_url)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
         [
-            ("mir", "Мир", "Гродненская область, г. п. Мир, ул. Красноармейская, 36а", "Ежедневно: 08:30–18:30"),
-            ("korelichi", "Кореличи", "Гродненская область, г. п. Кореличи, ул. Школьная, 20", "Ежедневно: 08:30–18:30"),
+            (
+                point["code"], point["name"], point["address"], point["schedule"],
+                point["phone"], point["phone_href"], point["map_url"],
+                point["map_embed_url"],
+            )
+            for point in DEFAULT_PICKUP_POINTS
         ],
     )
+    ensure_site_content(db)
     db.commit()
 
 

@@ -16,13 +16,16 @@ from flask import (
     Response,
     current_app,
     jsonify,
+    redirect,
     render_template,
     request,
+    url_for,
 )
 from openpyxl.utils.exceptions import InvalidFileException
 
 from cms_paths import DATA_ROOT, RESOURCE_ROOT
 from database import close_db, get_db, init_db, rows as fetch_rows, scalar
+from date_utils import format_date
 from importer import (
     CapacityError,
     ImportValidationError,
@@ -34,6 +37,16 @@ from importer import (
 from storefront import admin as admin_blueprint
 from storefront import orders_api as orders_api_blueprint
 from storefront import store as store_blueprint
+from site_admin import site_api as site_api_blueprint
+from site_content import get_site_content
+from security import (
+    admin_authenticated,
+    admin_csrf_field,
+    admin_csrf_token,
+    csrf_field,
+    csrf_protect,
+    csrf_token,
+)
 
 
 ROOT = RESOURCE_ROOT
@@ -289,6 +302,28 @@ def products():
     return jsonify(_query_products(request.args))
 
 
+@api.get("/search-suggestions")
+def search_suggestions():
+    """Return lightweight product-name suggestions for the storefront search."""
+    query = (request.args.get("search") or "").strip()
+    if not query:
+        return jsonify({"products": []})
+    folded = query.casefold()
+    result = fetch_rows(
+        """
+        SELECT id, name, sku, category FROM products
+        WHERE instr(CASEFOLD(COALESCE(name, '')), ?) > 0
+           OR instr(CASEFOLD(COALESCE(sku, '')), ?) > 0
+        ORDER BY
+          CASE WHEN instr(CASEFOLD(COALESCE(name, '')), ?) = 1 THEN 0 ELSE 1 END,
+          name COLLATE NOCASE ASC, id ASC
+        LIMIT 8
+        """,
+        (folded, folded, folded),
+    )
+    return jsonify({"products": [dict(row) for row in result]})
+
+
 @api.get("/products/<int:product_id>")
 def product_detail(product_id: int):
     product = _product_by_id(product_id)
@@ -484,15 +519,82 @@ def create_app(test_config: dict[str, Any] | None = None):
         SECRET_KEY=os.environ.get("CMS_SECRET_KEY") or secrets.token_hex(32),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("CMS_SESSION_COOKIE_SECURE", "0") == "1",
+        ADMIN_AUTH_REQUIRED=os.environ.get("CMS_ADMIN_AUTH_REQUIRED", "1") == "1",
+        ADMIN_PASSWORD_HASH=os.environ.get("CMS_ADMIN_PASSWORD_HASH", ""),
+        ADMIN_PASSWORD=os.environ.get("CMS_ADMIN_PASSWORD", ""),
+        CSRF_ENABLED=os.environ.get("CMS_CSRF_ENABLED", "1") == "1",
+        PUBLIC_BASE_URL=os.environ.get("PUBLIC_BASE_URL", "").rstrip("/"),
+        SMS_SHORT_URL=os.environ.get("SMS_SHORT_URL", ""),
     )
     if test_config:
         app.config.update(test_config)
+        # Tests intentionally use the local, unauthenticated prototype unless
+        # they explicitly enable a security control.
+        if "ADMIN_AUTH_REQUIRED" not in test_config:
+            app.config["ADMIN_AUTH_REQUIRED"] = False
+        if "CSRF_ENABLED" not in test_config:
+            app.config["CSRF_ENABLED"] = False
     app.config["MAX_PRODUCTS"] = int(app.config["MAX_PRODUCTS"])
     app.json.ensure_ascii = False
+    app.jinja_env.filters["format_date"] = format_date
     app.register_blueprint(api)
     app.register_blueprint(store_blueprint)
     app.register_blueprint(admin_blueprint)
     app.register_blueprint(orders_api_blueprint)
+    app.register_blueprint(site_api_blueprint)
+
+    @app.context_processor
+    def security_template_helpers():
+        return {
+            "csrf_token": csrf_token,
+            "csrf_field": csrf_field,
+            "admin_csrf_token": admin_csrf_token,
+            "admin_csrf_field": admin_csrf_field,
+        }
+
+    @app.context_processor
+    def cms_site_template_helpers():
+        # A new/empty storefront template receives the same CMS context as the
+        # existing templates; it does not need to hard-code any site text.
+        content = get_site_content()
+        return {
+            "site_content": content,
+            "t": lambda key: content["texts"].get(key, key),
+        }
+
+    @app.before_request
+    def protect_admin_and_csrf():
+        """Protect administrative data and every state-changing form/API call."""
+        public_api_endpoints = {
+            "api.health",
+            "api.search_suggestions",
+            "api.products",
+            "api.product_detail",
+            "api.product_image",
+        }
+        is_public_catalog_read = (
+            request.blueprint == "api"
+            and request.endpoint in public_api_endpoints
+            and request.method in {"GET", "HEAD", "OPTIONS", "TRACE"}
+        )
+        is_admin_request = (
+            request.blueprint in {"admin", "orders_api", "site_api"}
+            or request.endpoint == "index"
+            or (request.blueprint == "api" and not is_public_catalog_read)
+        )
+        is_login = request.endpoint == "admin.login"
+        if (
+            current_app.config.get("ADMIN_AUTH_REQUIRED", True)
+            and is_admin_request
+            and not is_login
+            and not admin_authenticated()
+        ):
+            if request.blueprint in {"api", "orders_api", "site_api"}:
+                return jsonify({"error": "Требуется авторизация администратора"}), 401
+            return redirect(url_for("admin.login", next=request.path))
+        return csrf_protect()
+
     app.teardown_appcontext(close_db)
 
     @app.get("/")

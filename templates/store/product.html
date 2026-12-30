@@ -1,31 +1,44 @@
 {% extends "store/base.html" %}
-{% block title %}{{ product.name }} — СТРОЙМАРКЕТ{% endblock %}
+{% block title %}{{ product.name }} — {{ t('common.site_name') }}{% endblock %}
 {% block content %}
-<nav class="store-breadcrumbs"><a href="{{ url_for('store.index') }}">Каталог</a><span> / </span><span>{{ product.name }}</span></nav>
+<nav class="store-breadcrumbs"><a href="{{ return_to }}">{{ t('product.breadcrumb') }}</a><span> / </span><span>{{ product.name }}</span></nav>
 <article class="product-detail">
+  {% set out_of_stock = product.stock_state == 'out_of_stock' %}
   <div class="product-detail-image">
-    {% if product.image_url %}<img src="{{ product.image_url }}" alt="{{ product.name }}" referrerpolicy="no-referrer">{% else %}<span>Нет фото</span>{% endif %}
+    {% if product.is_new %}<span class="product-new-badge">{{ t('catalog.product.new_badge') }}</span>{% endif %}
+    {% if product.image_url %}
+    <a class="product-detail-image-zoom" href="{{ product.image_url }}" data-product-image-zoom aria-label="{{ t('product.image_zoom') }}" title="{{ t('product.image_zoom') }}">
+      <img src="{{ product.image_url }}" alt="{{ product.name }}" referrerpolicy="no-referrer">
+    </a>
+    {% else %}<span>{{ t('common.no_image') }}</span>{% endif %}
   </div>
   <div class="product-detail-info">
-    <span class="product-meta">{{ product.brand or product.supplier }} · Арт. {{ product.sku }}</span>
+    <span class="product-meta">{{ product.brand or product.supplier }} · {{ t('cart.sku_prefix') }} {{ product.sku }}</span>
     <h1>{{ product.name }}</h1>
-    <div class="product-price large">{% if product.display_price is not none %}{{ '%.2f'|format(product.display_price) }} BYN{% if product.price_fallback %}<small class="product-price-note">розничная</small>{% endif %}{% else %}Цена по запросу{% endif %}</div>
-    <p class="product-stock">{{ product.stock_note or 'Наличие уточняется у менеджера' }}</p>
-    <p class="product-delivery">Доставка: {{ product.delivery_text }}</p>
-    <p>Количество, стоимость и срок получения подтвердит менеджер.</p>
+    <div class="product-price large">{% if product.display_price is not none %}{{ '%.2f'|format(product.display_price) }} {{ t('common.currency') }}{% if product.price_fallback %}<small class="product-price-note">{{ t('catalog.product.retail_note') }}</small>{% endif %}{% else %}{{ t('common.price_request') }}{% endif %}</div>
+    <p class="product-stock{% if product.stock_state == 'out_of_stock' %} product-stock-out{% endif %}">{{ product.stock_note or t('catalog.product.stock_fallback') }}</p>
+    <p class="product-delivery">{{ t('catalog.product.delivery_prefix') }} {{ product.delivery_html }}</p>
     {% if product.price_available or price_type == 'retail' %}
     <form class="add-to-cart-form" method="post" action="{{ url_for('store.add_to_cart', product_id=product.id, _preserve_price_type=False) }}">
+      {{ csrf_field() }}
       {% if price_type != 'retail' %}<input type="hidden" name="price_type" value="{{ price_type }}">{% endif %}
-      <label>Количество <input type="number" name="quantity" value="1" min="1" max="999"></label>
-      <button class="store-button" type="submit">Добавить в корзину</button>
+      <label>{{ t('product.quantity') }} <input type="number" name="quantity" value="{% if not out_of_stock %}1{% endif %}" min="1" max="999" {% if out_of_stock %}disabled aria-disabled="true"{% endif %}></label>
+      <button class="store-button{% if out_of_stock %} store-button-disabled{% endif %}" type="submit" {% if out_of_stock %}disabled aria-disabled="true"{% endif %}>{{ t('product.add') }}</button>
+      <a class="product-cart-link store-button" href="{{ url_for('store.cart') }}">{{ t('product.cart_link') }}</a>
     </form>
-    <a class="store-text-link" href="{{ url_for('store.cart') }}">Перейти в корзину →</a>
-    {% else %}<p class="product-price-request">Цена по запросу. Свяжитесь с менеджером перед оформлением.</p>{% endif %}
+    {% else %}<p class="product-price-request">{{ t('product.price_request_note') }}</p>{% endif %}
+    <a class="product-back-catalog" href="{{ return_to }}">{{ t('product.back_to_catalog') }}</a>
   </div>
 </article>
+{% if product.image_url %}
+<dialog class="product-image-lightbox" data-product-image-lightbox aria-label="{{ t('product.image_zoom') }}" aria-modal="true">
+  <button type="button" class="product-image-lightbox-close" data-product-image-close aria-label="{{ t('product.image_close') }}" title="{{ t('product.image_close') }}">×</button>
+  <img src="{{ product.image_url }}" alt="{{ product.name }}" referrerpolicy="no-referrer">
+</dialog>
+{% endif %}
 <section class="product-description">
-  <h2>Описание</h2>
-  <p>{{ product.description or 'Подробности уточняйте у менеджера.' }}</p>
-  {% if product.characteristics %}<h2>Характеристики</h2><p class="pre-line">{{ product.characteristics }}</p>{% endif %}
+  <h2>{{ t('product.description') }}</h2>
+  <p>{{ product.description or t('product.details_fallback') }}</p>
+  {% if product.characteristics %}<h2>{{ t('product.characteristics') }}</h2><p class="pre-line">{{ product.characteristics }}</p>{% endif %}
 </section>
 {% endblock %}

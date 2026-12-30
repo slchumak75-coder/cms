@@ -1,35 +1,49 @@
 {% extends "store/base.html" %}
-{% block title %}Корзина — СТРОЙМАРКЕТ{% endblock %}
+{% block title %}{{ t('cart.page_title') }} — {{ t('common.site_name') }}{% endblock %}
 {% block content %}
-<div class="store-section-heading"><h1>Корзина</h1><span>{{ cart_count }} товара</span></div>
+<nav class="store-breadcrumbs" aria-label="{{ t('cart.breadcrumbs_aria') }}">
+  <a href="{{ url_for('store.index') }}">{{ t('cart.back') }}</a>
+</nav>
+<div class="store-section-heading">
+  <h1>{{ t('cart.title') }}</h1>
+  <span>{% if delivery.status == 'preorder' %}<strong class="cart-mode-badge">{{ t('cart.preorder') }}</strong>{% endif %} {{ cart_count }} {{ t('cart.items_word') }}</span>
+</div>
 {% if items %}
 <div class="cart-list">
   {% for item in items %}
   <article class="cart-row">
     <a class="cart-row-image" href="{{ url_for('store.product', product_id=item.id) }}">
-      {% if item.image_url %}<img src="{{ item.image_url }}" alt="{{ item.name }}" referrerpolicy="no-referrer">{% else %}<span>Нет фото</span>{% endif %}
+      {% if item.image_url %}<img src="{{ item.image_url }}" alt="{{ item.name }}" referrerpolicy="no-referrer">{% else %}<span>{{ t('common.no_image') }}</span>{% endif %}
     </a>
     <div class="cart-row-info">
       <a href="{{ url_for('store.product', product_id=item.id) }}"><strong>{{ item.name }}</strong></a>
-      <span>Арт. {{ item.sku }}</span>
-      <span>{% if item.price_available %}{{ '%.2f'|format(item.unit_price) }} BYN / шт.{% if item.price_fallback %} (розничная){% endif %}{% else %}Цена по запросу{% endif %}</span>
+      <span>{{ t('cart.sku_prefix') }} {{ item.sku }}</span>
+      <span>{% if item.price_available %}{{ '%.2f'|format(item.unit_price) }} {{ t('common.currency') }} / {{ t('common.unit') }}{% if item.price_fallback %} ({{ t('common.retail') }}){% endif %}{% else %}{{ t('common.price_request') }}{% endif %}</span>
     </div>
     <form class="cart-quantity" method="post" action="{{ url_for('store.change_cart', product_id=item.id) }}">
-      <label>Количество <input type="number" name="quantity" value="{{ item.quantity }}" min="1" max="999"></label>
-      <button type="submit">Обновить</button>
-      <button type="submit" name="remove" value="1" class="store-link-button">Удалить</button>
+      {{ csrf_field() }}
+      <label>{{ t('cart.quantity') }} <input type="number" name="quantity" value="{{ item.quantity }}" min="1" max="999"></label>
+      <button type="submit">{{ t('cart.update') }}</button>
+      <button type="submit" name="remove" value="1" class="store-link-button">{{ t('cart.delete') }}</button>
     </form>
-    <strong class="cart-line-total">{% if item.price_available %}{{ '%.2f'|format(item.line_total) }} BYN{% else %}—{% endif %}</strong>
+    <strong class="cart-line-total">{% if item.price_available %}{{ '%.2f'|format(item.line_total) }} {{ t('common.currency') }}{% else %}—{% endif %}</strong>
   </article>
   {% endfor %}
 </div>
 <div class="cart-summary">
-  <div><span>Итого:</span><strong>{{ '%.2f'|format(total) }} BYN</strong></div>
-  <p>Итоговую сумму и наличие менеджер подтвердит после оформления.</p>
-  <a class="store-button" href="{{ url_for('store.checkout', price_type=price_type) }}">Оформить заказ</a>
-  <form method="post" action="{{ url_for('store.clear_cart') }}"><button class="store-link-button" type="submit">Очистить корзину</button></form>
+  <div class="cart-summary-line"><span>{{ t('cart.summary.items') }}</span><strong>{{ '%.2f'|format(subtotal) }} {{ t('common.currency') }}</strong></div>
+  <div class="cart-summary-line"><span>{{ t('cart.summary.delivery') }}</span><strong>{% if delivery.cost is none %}{{ t('common.delivery_pending') }}{% elif delivery.cost == 0 %}{{ t('common.free') }}{% else %}{{ '%.2f'|format(delivery.cost) }} {{ t('common.currency') }}{% endif %}</strong></div>
+  <div class="cart-summary-line cart-grand-total"><span>{% if delivery.status == 'preorder' %}{{ t('cart.summary.preorder_total') }}{% else %}{{ t('cart.summary.total') }}{% endif %}:</span><strong>{{ '%.2f'|format(total) }} {{ t('common.currency') }}</strong></div>
+  {% if delivery.note %}<p class="delivery-reference">{{ t('cart.summary.delivery_note_prefix') }} {{ delivery.note }}</p>{% endif %}
+  {% if delivery.status == 'preorder' %}
+  <p class="preorder-note">{{ t('cart.summary.preorder_note') }}</p>
+  {% else %}
+  <p>{{ t('cart.summary.confirm_note') }}</p>
+  {% endif %}
+  <a class="store-button" href="{{ url_for('store.checkout', price_type=price_type) }}">{% if delivery.status == 'preorder' %}{{ t('cart.summary.preorder_button') }}{% else %}{{ t('cart.summary.order_button') }}{% endif %}</a>
+  <form method="post" action="{{ url_for('store.clear_cart') }}">{{ csrf_field() }}<button class="store-link-button" type="submit">{{ t('cart.summary.clear') }}</button></form>
 </div>
 {% else %}
-<div class="store-empty"><h2>Корзина пуста</h2><p>Добавьте товары из каталога.</p><a class="store-button" href="{{ url_for('store.index') }}">Перейти в каталог</a></div>
+<div class="store-empty"><h2>{{ t('cart.empty.title') }}</h2><p>{{ t('cart.empty.text') }}</p><a class="store-button" href="{{ url_for('store.index') }}">{{ t('cart.empty.button') }}</a></div>
 {% endif %}
 {% endblock %}

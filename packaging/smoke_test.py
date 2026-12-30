@@ -117,8 +117,8 @@ def main() -> int:
 
                 status, body = _fetch(f"http://127.0.0.1:{port}/store/")
                 expected_storefront_text = (
-                    "GD", "7969", "Акции %", "Хиты продаж", "Фильтры",
-                    "Сначала дешевле", "Тип цены", "Категории",
+                    "СТРОЙМАРКЕТ", "Самовывоз", "Интернет-магазин", "+375(29)1228119", "store-catalog-main", "catalog-category-dropdown", "Фильтры",
+                    "Сначала дешевле", "Бренд", "Доставка", "Новинки", "Все товары", "store-footer-sections", "Реквизиты", "catalog-page-size-form", "store-logo.png", "store-header-contacts", "+375 15 963-63-85",
                 )
                 if status != 200 or any(
                     text.encode("utf-8") not in body for text in expected_storefront_text
@@ -127,9 +127,12 @@ def main() -> int:
                 status, _ = _fetch(f"http://127.0.0.1:{port}/store/info/price-list")
                 if status != 200:
                     raise RuntimeError("Storefront information page is unavailable")
-                status, _ = _fetch(f"http://127.0.0.1:{port}/static/store.css")
-                if status != 200:
-                    raise RuntimeError("Bundled storefront CSS is unavailable")
+                status, css = _fetch(f"http://127.0.0.1:{port}/static/store.css")
+                if status != 200 or b"store-catalog-main" not in css:
+                    raise RuntimeError("Bundled full-width storefront CSS is unavailable")
+                status, logo = _fetch(f"http://127.0.0.1:{port}/static/store-logo.png")
+                if status != 200 or not logo.startswith(bytes.fromhex("89504e470d0a1a0a")):
+                    raise RuntimeError("Bundled storefront logo is unavailable")
 
                 database = temp / "data" / "cms.db"
                 if not database.is_file() or database.stat().st_size == 0:

@@ -5,136 +5,274 @@ small customer-facing shop at /store/ and an order list at /admin/orders while
 keeping the original admin catalog available at /.
 
 The storefront is a local prototype, not a production-ready payment or
-authentication system.  Customer data is stored in the local SQLite database.
+messaging-provider integration. Customer data is stored in the local SQLite
+database; bearer links and administrative forms have explicit security checks.
 """
 from __future__ import annotations
 
+import hmac
 import json
 import math
 import re
 import secrets
-from datetime import datetime
+from datetime import datetime, timezone
+from random import Random
+from urllib.parse import urlencode, urlsplit
 
-from flask import Blueprint, abort, g, jsonify, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint,
+    abort,
+    current_app,
+    flash,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
+from markupsafe import Markup, escape
 
 from database import get_db, rows
+from date_utils import format_date
+from site_content import DEFAULT_INFO_PAGES, get_site_content
+from security import (
+    admin_authenticated,
+    admin_password_valid,
+    csrf_field_for_token,
+    csrf_token,
+    csrf_token_for_cart,
+    csrf_token_for_order,
+)
 
 
 store = Blueprint("store", __name__, url_prefix="/store")
 admin = Blueprint("admin", __name__, url_prefix="/admin")
 orders_api = Blueprint("orders_api", __name__, url_prefix="/api")
 
+CONTACT_CHANNEL_OPTIONS = (
+    ("email", "Email"),
+    ("viber", "Viber"),
+    ("telegram", "Telegram"),
+    ("sms", "SMS"),
+)
+CONTACT_CHANNEL_LABELS = dict(CONTACT_CHANNEL_OPTIONS)
+CONTACT_CHANNEL_REQUEST_FIELDS = (
+    "contact_channels",
+    "contact_channels[]",
+    "channels",
+    "channels[]",
+    "contact_channel",
+    "send_via",
+    "send_channel",
+    "channel",
+)
+PAYMENT_METHOD_OPTIONS = (
+    ("erip", "ЕРИП"),
+    ("store", "В магазине"),
+)
+PAYMENT_METHOD_DEFAULT = "store"
+PAYMENT_METHOD_VALUES = {value for value, _label in PAYMENT_METHOD_OPTIONS}
+
+
+def _cms_text(key: str, fallback: str) -> str:
+    return get_site_content()["texts"].get(key, fallback)
+
+
+def _public_channel_options() -> tuple[tuple[str, str], ...]:
+    texts = get_site_content()["texts"]
+    return tuple(
+        (channel, texts.get(f"channels.{channel}_label", label))
+        for channel, label in CONTACT_CHANNEL_OPTIONS
+    )
+
+
+def _public_payment_options() -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (value, _cms_text(f"checkout.payment_{value}", label))
+        for value, label in PAYMENT_METHOD_OPTIONS
+    )
+
+
+def _payment_method_label(value) -> str:
+    for option, fallback in PAYMENT_METHOD_OPTIONS:
+        if value == option:
+            return _cms_text(f"checkout.payment_{option}", fallback)
+    return _cms_text("checkout.payment_unspecified", "Не указан")
+
+
+def _utc_now() -> str:
+    """Store an unambiguous UTC timestamp for buyer confirmation/sending."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _format_elapsed(seconds: int) -> str:
+    """Format elapsed seconds as total hours, minutes and seconds."""
+    seconds = max(0, int(seconds))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+def _new_customer_token() -> str:
+    # 64 hexadecimal characters: long enough for a bearer link, while keeping
+    # the value convenient to copy into SMS and messaging apps.
+    return secrets.token_hex(32)
+
+
+def _parse_contact_channels(value) -> list[str]:
+    """Accept form lists, comma-separated values and the old JSON column."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                value = json.loads(text)
+            except (TypeError, json.JSONDecodeError):
+                value = []
+        else:
+            value = re.split(r"[,;\s]+", text)
+    if isinstance(value, dict):
+        value = list(value)
+    if not isinstance(value, (list, tuple, set)):
+        value = [value]
+    result: list[str] = []
+    for item in value:
+        channel = str(item or "").strip().lower()
+        if channel in CONTACT_CHANNEL_LABELS and channel not in result:
+            result.append(channel)
+    return result
+
+
+def _contact_channel_input_values() -> list[str]:
+    values: list[str] = []
+    for field in CONTACT_CHANNEL_REQUEST_FIELDS:
+        values.extend(request.form.getlist(field))
+    return values
+
+
+def _requested_contact_channels() -> list[str]:
+    channels: list[str] = []
+    for value in _contact_channel_input_values():
+        for channel in _parse_contact_channels(value):
+            if channel not in channels:
+                channels.append(channel)
+    return channels
+
+
+def _has_unknown_contact_channels() -> bool:
+    for value in _contact_channel_input_values():
+        text = str(value or "").strip()
+        candidates = re.split(r"[,;\s]+", text) if text else []
+        if text.startswith("["):
+            try:
+                decoded = json.loads(text)
+                candidates = list(decoded) if isinstance(decoded, (list, dict)) else [text]
+            except (TypeError, json.JSONDecodeError):
+                candidates = [text]
+        elif text.startswith("{"):
+            try:
+                decoded = json.loads(text)
+                candidates = list(decoded) if isinstance(decoded, dict) else [text]
+            except (TypeError, json.JSONDecodeError):
+                candidates = [text]
+        for candidate in candidates:
+            channel = str(candidate or "").strip().lower()
+            if channel and channel not in CONTACT_CHANNEL_LABELS:
+                return True
+    return False
+
+
+def _order_contacts(order: dict) -> tuple[list[str], dict[str, str]]:
+    """Read both the list column and the per-channel contact JSON column."""
+    raw_channels = order.get("contact_channels", "[]")
+    if isinstance(raw_channels, str) and raw_channels.strip().startswith("{"):
+        try:
+            raw_channels = json.loads(raw_channels)
+        except (TypeError, json.JSONDecodeError):
+            raw_channels = []
+    if isinstance(raw_channels, dict):
+        channels = [key for key in raw_channels if key in CONTACT_CHANNEL_LABELS]
+        details = {key: str(value or "") for key, value in raw_channels.items()}
+    else:
+        channels = _parse_contact_channels(raw_channels)
+        raw_details = order.get("contact_details") or {}
+        if isinstance(raw_details, dict):
+            details = raw_details
+        else:
+            try:
+                details = json.loads(raw_details)
+            except (TypeError, json.JSONDecodeError):
+                details = {}
+        if not isinstance(details, dict):
+            details = {}
+        details = {key: str(value or "") for key, value in details.items()}
+    # Orders created before per-channel contacts were introduced still have a
+    # usable phone/email.  Never invent a Telegram username in that case.
+    for channel in channels:
+        if details.get(channel):
+            continue
+        if channel == "email":
+            details[channel] = str(order.get("customer_email") or "")
+        elif channel in {"sms", "viber", "telegram"}:
+            details[channel] = str(order.get("customer_phone") or "")
+    return channels, details
+
+
+def _mask_contact(value: str) -> str:
+    """Keep a contact recognisable to its owner without disclosing it."""
+    value = str(value or "").strip()
+    if not value:
+        return ""
+    if value.startswith("@"):
+        return "@" + "*" * max(3, min(12, len(value) - 1))
+    if "@" in value:
+        local, domain = value.rsplit("@", 1)
+        return (local[:1] or "*") + "***@" + domain
+    digits = re.sub(r"\D", "", value)
+    if len(digits) >= 7:
+        return value[:3] + " *** " + value[-2:]
+    return (value[:1] or "*") + "***"
+
+
+def _order_link(order: dict, channel: str | None = None) -> str:
+    """Build an absolute bearer URL, preferably from the public deployment URL."""
+    token = str(order.get("customer_token") or "")
+    path = url_for("store.order_success", order_id=order["id"], token=token)
+    base = str(current_app.config.get("PUBLIC_BASE_URL") or "").rstrip("/")
+    url = base + path if base else url_for(
+        "store.order_success", order_id=order["id"], token=token, _external=True
+    )
+    short = str(current_app.config.get("SMS_SHORT_URL") or "")
+    if channel == "sms" and short:
+        # A shortener is opt-in.  Placeholders avoid guessing how a provider's
+        # URL API works; without them the full, working URL is always used.
+        from urllib.parse import quote
+
+        try:
+            if "{token}" in short or "{order_id}" in short:
+                return short.format(token=quote(token, safe=""), order_id=order["id"])
+            if "{url}" in short:
+                return short.format(url=quote(url, safe=""))
+        except (KeyError, ValueError):
+            # A malformed optional shortener must not break the order page.
+            pass
+    return url
+
+
 ORDER_STATUSES = {
+    "preorder": "Предзаказ",
     "new": "Новый",
     "confirmed": "Подтверждён",
     "completed": "Завершён",
     "cancelled": "Отменён",
 }
-
-INFO_PAGES = {
-    "about": {
-        "title": "О магазине",
-        "paragraphs": [
-            "СТРОЙМАРКЕТ — каталог строительных материалов и товаров для ремонта.",
-            "Это локальный прототип витрины, собранный на базе каталога CMS.",
-        ],
-    },
-    "delivery": {
-        "title": "Самовывоз",
-        "paragraphs": [
-            "Самовывоз бесплатный. Готовность заказа и место получения подтверждает менеджер.",
-            "Доступны пункты выдачи в Мире и Кореличах.",
-        ],
-    },
-    "payment": {
-        "title": "Оплата",
-        "paragraphs": [
-            "Оформление заказа не означает списание средств.",
-            "Способ оплаты и итоговую стоимость менеджер подтверждает после оформления заказа.",
-        ],
-    },
-    "contacts": {
-        "title": "Контакты и пункты выдачи",
-        "paragraphs": [
-            "Пункты самовывоза расположены в Мире и Кореличах.",
-            "Перед поездкой уточните готовность заказа у менеджера.",
-        ],
-    },
-    "offers": {
-        "title": "Акции и распродажи",
-        "paragraphs": [
-            "Действующие скидки и акции подтверждает менеджер перед оформлением заказа.",
-            "В загруженных данных не рассчитана скидка по полям оптовой и рекомендованной цены.",
-        ],
-    },
-    "news": {
-        "title": "Новости",
-        "paragraphs": [
-            "Новости локального каталога и изменения в загруженных товарах публикуются здесь.",
-            "Актуальные условия доставки и самовывоза уточняйте у менеджера.",
-        ],
-    },
-    "partners": {
-        "title": "Партнёры",
-        "paragraphs": [
-            "В каталоге загружены товары поставщиков ТД Комплект и Ю-Пласт.",
-            "Производители и бренды указаны в карточках товаров.",
-        ],
-    },
-    "certificates": {
-        "title": "Сертификаты",
-        "paragraphs": [
-            "Сертификаты и паспорта на товары предоставляются по запросу у менеджера.",
-            "Уточните нужный документ перед оплатой или доставкой.",
-        ],
-    },
-    "price-list": {
-        "title": "Прайс",
-        "paragraphs": [
-            "Прайс формируется из товаров, загруженных в локальную CMS.",
-            "Нажмите «Скачать прайс», чтобы получить CSV-файл с текущими данными.",
-        ],
-    },
-    "hits": {
-        "title": "Хиты продаж",
-        "paragraphs": [
-            "Подборку популярных товаров подтвердит менеджер.",
-            "В загруженных данных нет отдельного признака хитов продаж.",
-        ],
-    },
-    "compare": {
-        "title": "Сравнение товаров",
-        "paragraphs": [
-            "Раздел сравнения пока является информационной заглушкой локального прототипа.",
-            "Характеристики товаров доступны в их карточках.",
-        ],
-    },
-    "favorites": {
-        "title": "Избранное",
-        "paragraphs": [
-            "Раздел избранного пока является информационной заглушкой локального прототипа.",
-            "Товары можно добавить в корзину и оформить заказ.",
-        ],
-    },
-    "returns": {
-        "title": "Возврат товаров",
-        "paragraphs": [
-            "Условия возврата согласовываются с менеджером после подтверждения заказа.",
-        ],
-    },
-    "privacy": {
-        "title": "Конфиденциальность",
-        "paragraphs": [
-            "В локальном прототипе контактные данные заказа хранятся только в локальной базе CMS.",
-        ],
-    },
-    "terms": {
-        "title": "Условия использования",
-        "paragraphs": [
-            "Это демонстрационная витрина. Цены, наличие и условия получения подтверждаются менеджером.",
-        ],
-    },
-}
+# Kept as a compatibility alias; routes read the CMS value at request time.
+INFO_PAGES = DEFAULT_INFO_PAGES
 
 
 PRICE_FIELDS = {
@@ -148,13 +286,16 @@ PRICE_TYPE_OPTIONS = (
     ("recommended", "Рекомендованная"),
 )
 SORT_OPTIONS = (
+    ("shuffle", "Перемешать"),
     ("newest", "Сначала новые"),
     ("price_asc", "Сначала дешевле"),
     ("price_desc", "Сначала дороже"),
     ("name", "По названию"),
 )
+DEFAULT_SORT = "shuffle"
+SHUFFLE_SEED = 202612
 STOCK_OPTIONS = (
-    ("available", "В наличии / доступно для заказа"),
+    ("available", "В наличии"),
     ("on_order", "Под заказ"),
     ("out", "Нет в наличии"),
 )
@@ -327,6 +468,94 @@ def _cart_total(items: list[dict]) -> float:
     return round(sum(item["line_total"] for item in items), 2)
 
 
+def _delivery_number(value: str) -> float | None:
+    match = re.search(r"\d+(?:[.,]\d+)?", value.replace("\xa0", " "))
+    return _parse_price(match.group(0)) if match else None
+
+
+def _delivery_condition(product: dict) -> dict:
+    """Interpret the delivery text imported from the supplier workbook."""
+    note = str(product.get("delivery_cost") or "").strip()
+    folded = note.casefold()
+    condition = {"kind": "none", "note": note, "amount": 0.0, "threshold": None}
+    if not note:
+        return condition
+
+    number = _delivery_number(note)
+    has_free_from = "бесплатн" in folded and re.search(r"(?:^|\s)от(?:\s|$)", folded)
+    if has_free_from and number is not None:
+        condition.update(kind="conditional", amount=None, threshold=number)
+        return condition
+    if any(word in folded for word in ("менеджер", "уточн", "соглас")):
+        condition.update(kind="manager", amount=None)
+        return condition
+    if folded.startswith("бесплатн") and number is None:
+        condition["kind"] = "free"
+        return condition
+    if number is not None:
+        condition.update(kind="fixed", amount=number)
+        return condition
+    condition.update(kind="unknown", amount=None)
+    return condition
+
+
+def _cart_delivery(items: list[dict]) -> dict:
+    """Calculate one delivery line for the whole cart.
+
+    Blank and explicitly free fields keep the original no-charge behaviour.
+    Fixed amounts are charged once per order.  If the cart contains unclear
+    terms, different fixed amounts, or an unmet free-from threshold, the
+    customer receives a preorder and the manager must approve the amount.
+    """
+    subtotal = _cart_total(items)
+    conditions = [_delivery_condition(item) for item in items]
+    notes = list(
+        dict.fromkeys(
+            condition["note"]
+            for condition in conditions
+            if condition["note"] and condition["kind"] not in {"none", "free"}
+        )
+    )
+    fixed_amounts = {
+        round(condition["amount"], 2)
+        for condition in conditions
+        if condition["kind"] == "fixed"
+    }
+    pending = any(condition["kind"] in {"manager", "unknown"} for condition in conditions)
+    if len(fixed_amounts) > 1:
+        pending = True
+        notes.append(_cms_text(
+            "common.delivery_multiple", "Несколько сумм доставки требуют согласования"
+        ))
+    thresholds = [
+        condition["threshold"]
+        for condition in conditions
+        if condition["kind"] == "conditional"
+    ]
+    if any(subtotal + 0.000001 < threshold for threshold in thresholds):
+        pending = True
+
+    if pending:
+        return {
+            "status": "preorder",
+            "subtotal": subtotal,
+            "cost": None,
+            "total": subtotal,
+            "note": " · ".join(notes),
+            "requires_manager": True,
+        }
+
+    cost = next(iter(fixed_amounts)) if fixed_amounts else 0.0
+    return {
+        "status": "order",
+        "subtotal": subtotal,
+        "cost": round(cost, 2),
+        "total": round(subtotal + cost, 2),
+        "note": " · ".join(notes),
+        "requires_manager": False,
+    }
+
+
 def _catalog_name(product: dict) -> str:
     """Remove a trailing SKU from card names without changing source data."""
     name = str(product.get("name") or "")
@@ -337,12 +566,66 @@ def _catalog_name(product: dict) -> str:
     return suffix.sub("", name).rstrip() or name
 
 
+def _format_delivery_time(value) -> str:
+    # Excel date cells are often stored as midnight timestamps; they are
+    # date-only values, not a request to display 00:00:00 to the buyer.
+    return format_date(value, include_midnight=False)
+
+
+def _format_delivery_cost(value) -> str:
+    text = str(value or "").strip()
+    folded = text.casefold()
+    if any(word in folded for word in ("менеджер", "уточн", "соглас")):
+        return _cms_text("common.delivery_manager", "Стоимость доставки уточняйте у менеджера")
+    if folded.startswith("бесплатно"):
+        return text[0].upper() + text[1:]
+    return text
+
+
+def _delivery_filter_name(value: str) -> str:
+    """Use concise buyer-facing labels without exposing imported amounts."""
+    condition = _delivery_condition({"delivery_cost": value})
+    if condition["kind"] == "fixed":
+        return _cms_text("catalog.filters.delivery_paid", "Платно")
+    if condition["kind"] == "conditional":
+        return _cms_text(
+            "catalog.filters.delivery_free_from", "Бесплатно от суммы"
+        )
+    return _format_delivery_cost(value)
+
+
 def _delivery_text(product: dict) -> str:
     parts = [
-        str(product.get(field) or "").strip()
-        for field in ("delivery_time", "delivery_cost")
+        _format_delivery_time(product.get("delivery_time")),
+        _format_delivery_cost(product.get("delivery_cost")),
     ]
-    return " · ".join(part for part in parts if part) or "уточняется у менеджера"
+    return " · ".join(part for part in parts if part) or _cms_text(
+        "common.delivery_fallback", "уточняется у менеджера"
+    )
+
+
+_DELIVERY_AMOUNT_RE = re.compile(r"\d+(?:[.,]\d+)?\s*руб\.?", re.IGNORECASE)
+
+
+def _delivery_html(product: dict) -> Markup:
+    """Format delivery text and emphasize only its ruble amounts.
+
+    Database values are escaped before the small, fixed highlight markup is
+    added, so imported text cannot inject HTML into the storefront.
+    """
+    text = _delivery_text(product)
+    rendered: list[str] = []
+    cursor = 0
+    for match in _DELIVERY_AMOUNT_RE.finditer(text):
+        rendered.append(str(escape(text[cursor:match.start()])))
+        rendered.append(
+            '<strong class="delivery-amount">'
+            + str(escape(match.group(0)))
+            + "</strong>"
+        )
+        cursor = match.end()
+    rendered.append(str(escape(text[cursor:])))
+    return Markup("".join(rendered))
 
 
 def _catalog_tree() -> list[dict]:
@@ -372,6 +655,7 @@ def _present_product(row, price_type: str = "retail") -> dict:
     product = dict(row)
     product["card_name"] = _catalog_name(product)
     product["delivery_text"] = _delivery_text(product)
+    product["delivery_html"] = _delivery_html(product)
     price_type = price_type if price_type in PRICE_FIELDS else "retail"
     product["price_type"] = price_type
     display_price = product.get(PRICE_FIELDS[price_type])
@@ -381,6 +665,21 @@ def _present_product(row, price_type: str = "retail") -> dict:
     product["display_price"] = display_price
     product["price_available"] = display_price is not None
     return product
+
+
+def _safe_catalog_return_to(value: str | None) -> str | None:
+    """Allow only local catalog URLs when returning from a product card."""
+    if not value:
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
+    if parsed.scheme or parsed.netloc or parsed.path not in {"/store", "/store/"}:
+        return None
+    if "\\" in value or any(ord(char) < 32 for char in value):
+        return None
+    return value
 
 
 def _store_page(template: str, **context):
@@ -393,11 +692,33 @@ def _store_page(template: str, **context):
         if existing:
             _save_token_cart(token, existing)
 
+    def current_catalog_return_to(product_id=None):
+        if request.endpoint != "store.index":
+            return None
+        target = request.path
+        query_items = [
+            (key, value)
+            for key, values in request.args.lists()
+            for value in values
+        ]
+        if query_items:
+            # Re-encode decoded values once.  Using request.query_string here
+            # would encode an already percent-encoded browser query twice when
+            # the product URL is generated.
+            target += "?" + urlencode(query_items)
+        if product_id:
+            target += f"#product-{product_id}"
+        return target
+
     def store_url(endpoint: str, _preserve_price_type: bool = True, **values):
         if endpoint.startswith("store."):
             values.setdefault("cart", token)
             if _preserve_price_type and "price_type" in request.values:
                 values["price_type"] = _request_price_type()
+            if endpoint == "store.product" and "return_to" not in values:
+                return_to = current_catalog_return_to(values.get("product_id"))
+                if return_to:
+                    values["return_to"] = return_to
         return url_for(endpoint, **values)
 
     def catalog_url(page_number: int) -> str:
@@ -410,6 +731,9 @@ def _store_page(template: str, **context):
         values["page"] = page_number
         return store_url("store.index", **values)
 
+    if template == "store/product.html" and not context.get("return_to"):
+        context["return_to"] = store_url("store.index")
+
     catalog_query = {}
     if request.endpoint == "store.index":
         catalog_query = {
@@ -421,13 +745,32 @@ def _store_page(template: str, **context):
             catalog_query["price_type"] = [_request_price_type()]
     if "catalog_menu" not in context:
         context["catalog_menu"] = _catalog_tree()
+    site_content = get_site_content()
+    context.setdefault("site_content", site_content)
+    context.setdefault("t", lambda key: site_content["texts"].get(key, key))
+    context.setdefault("footer_points", _pickup_points())
     context.setdefault("price_type", _request_price_type())
+    if not session.get("cart"):
+        # The URL cart token (or the order bearer token on success) lets a guest
+        # who blocks cookies submit the same form securely; the HMAC key never
+        # leaves the server.
+        order = context.get("order") or {}
+        order_token = order.get("customer_token", "")
+        if order_token:
+            context["csrf_field"] = lambda: csrf_field_for_token(
+                csrf_token_for_order(order_token)
+            )
+        else:
+            context["csrf_field"] = lambda: csrf_field_for_token(
+                csrf_token_for_cart(token)
+            )
 
     # Override url_for only inside storefront templates. Every store link and
     # form action then carries the token, even if the browser blocks cookies.
     return render_template(
         template,
         cart_count=_cart_count(token),
+        cart_token=token,
         url_for=store_url,
         catalog_url=catalog_url,
         catalog_query=catalog_query,
@@ -445,11 +788,13 @@ def _store_redirect(endpoint: str, **values):
 
 
 def _store_products(args) -> dict:
+    texts = get_site_content()["texts"]
     search = (args.get("search") or "").strip()
     selected_category = (args.get("category") or "").strip()
     selected_subcategory = (args.get("subcategory") or "").strip()
     selected_brand = (args.get("brand") or "").strip()
     selected_supplier = (args.get("supplier") or "").strip()
+    selected_delivery = (args.get("delivery") or "").strip()
     price_type = _request_price_type()
     price_column = PRICE_FIELDS[price_type]
     price_value_sql = (
@@ -457,9 +802,9 @@ def _store_products(args) -> dict:
         if price_type == "retail"
         else f"COALESCE({price_column}, retail_price)"
     )
-    sort = args.get("sort", "newest")
+    sort = args.get("sort", DEFAULT_SORT)
     if sort not in {value for value, _label in SORT_OPTIONS}:
-        sort = "newest"
+        sort = DEFAULT_SORT
     is_new = args.get("is_new", "") in {"1", "true"}
     requested_stock = set(args.getlist("stock"))
     selected_stock = [value for value, _label in STOCK_OPTIONS if value in requested_stock]
@@ -478,7 +823,10 @@ def _store_products(args) -> dict:
 
     clauses: list[str] = []
     params: list = []
-    search_columns = ("name", "sku", "brand", "category", "subcategory", "supplier")
+    # The storefront search is intentionally about the product itself.  Broad
+    # category matches (for example, "сверление" in a diamond-disc
+    # subcategory) must not push unrelated products into a name search.
+    search_columns = ("name", "sku")
     for term in search.split():
         folded = term.casefold()
         clauses.append(
@@ -499,6 +847,11 @@ def _store_products(args) -> dict:
         if value:
             clauses.append(f"CASEFOLD(COALESCE({column}, '')) = CASEFOLD(?)")
             params.append(value)
+    if selected_delivery == "__blank__":
+        clauses.append("TRIM(COALESCE(delivery_cost, '')) = ''")
+    elif selected_delivery:
+        clauses.append("CASEFOLD(TRIM(COALESCE(delivery_cost, ''))) = CASEFOLD(?)")
+        params.append(selected_delivery)
     if selected_stock:
         clauses.append(
             "(" + " OR ".join(STOCK_SQL[value] for value in selected_stock) + ")"
@@ -513,7 +866,11 @@ def _store_products(args) -> dict:
         params.append(price_max)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
 
-    if sort == "price_asc":
+    if sort == "shuffle":
+        # Fetch a stable source order, then shuffle the complete result set in
+        # Python so pagination never duplicates or loses products.
+        order_by = "id ASC"
+    elif sort == "price_asc":
         order_by = (
             f"CASE WHEN {price_value_sql} IS NULL THEN 1 ELSE 0 END, "
             f"{price_value_sql} ASC, CASEFOLD(COALESCE(name, '')) ASC, id DESC"
@@ -530,14 +887,37 @@ def _store_products(args) -> dict:
 
     db = get_db()
     total = db.execute(f"SELECT COUNT(*) FROM products{where}", params).fetchone()[0]
-    page = _positive_int(args.get("page"), 1)
-    page_size = 24
-    pages = max(1, (total + page_size - 1) // page_size)
-    page = min(page, pages)
-    product_rows = db.execute(
-        f"SELECT * FROM products{where} ORDER BY {order_by} LIMIT ? OFFSET ?",
-        (*params, page_size, (page - 1) * page_size),
-    ).fetchall()
+    page_size_raw = args.get("page_size", "20")
+    if page_size_raw not in {"20", "100", "all"}:
+        page_size_raw = "20"
+
+    if sort == "shuffle":
+        product_rows = db.execute(
+            f"SELECT * FROM products{where} ORDER BY {order_by}", params
+        ).fetchall()
+        Random(SHUFFLE_SEED).shuffle(product_rows)
+
+    if page_size_raw == "all":
+        # "All" intentionally disables pagination and returns the full result set.
+        page = 1
+        pages = 1
+        if sort != "shuffle":
+            product_rows = db.execute(
+                f"SELECT * FROM products{where} ORDER BY {order_by}", params
+            ).fetchall()
+    else:
+        page_size = int(page_size_raw)
+        page = _positive_int(args.get("page"), 1)
+        pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, pages)
+        if sort == "shuffle":
+            start = (page - 1) * page_size
+            product_rows = product_rows[start:start + page_size]
+        else:
+            product_rows = db.execute(
+                f"SELECT * FROM products{where} ORDER BY {order_by} LIMIT ? OFFSET ?",
+                (*params, page_size, (page - 1) * page_size),
+            ).fetchall()
 
     catalog_menu = _catalog_tree()
     categories = [
@@ -561,14 +941,45 @@ def _store_products(args) -> dict:
         """SELECT supplier AS name, COUNT(*) AS count FROM products
            WHERE supplier <> '' GROUP BY supplier ORDER BY count DESC, supplier COLLATE NOCASE"""
     )
+    delivery_rows = rows(
+        """SELECT TRIM(COALESCE(delivery_cost, '')) AS name, COUNT(*) AS count
+           FROM products GROUP BY TRIM(COALESCE(delivery_cost, ''))"""
+    )
+    delivery_options = [
+        {
+            "value": row["name"] or "__blank__",
+            "name": _delivery_filter_name(row["name"]) if row["name"] else texts.get("catalog.filters.not_specified", "Не указано"),
+            "count": row["count"],
+        }
+        for row in delivery_rows
+    ]
+    delivery_options.sort(
+        key=lambda option: (
+            2 if option["value"] == "__blank__"
+            else 0 if option["name"].casefold() == "бесплатно" else 1,
+            option["name"].casefold(),
+        )
+    )
     price_type_counts = {
         value: db.execute(
             f"SELECT COUNT(*) FROM products WHERE {column} IS NOT NULL"
         ).fetchone()[0]
         for value, column in PRICE_FIELDS.items()
     }
+    all_price_type_options = tuple(
+        (value, texts.get(f"catalog.price_type.{value}", label))
+        for value, label in PRICE_TYPE_OPTIONS
+    )
     available_price_types = tuple(
-        option for option in PRICE_TYPE_OPTIONS if price_type_counts[option[0]]
+        option for option in all_price_type_options if price_type_counts[option[0]]
+    )
+    sort_options = tuple(
+        (value, texts.get(f"catalog.sort.{value}", label))
+        for value, label in SORT_OPTIONS
+    )
+    stock_options = tuple(
+        (value, texts.get(f"catalog.stock.{value}", label))
+        for value, label in STOCK_OPTIONS
     )
     return {
         "products": [_present_product(row, price_type) for row in product_rows],
@@ -577,22 +988,29 @@ def _store_products(args) -> dict:
         "subcategories": subcategories,
         "brands": [dict(row) for row in brand_rows],
         "suppliers": [dict(row) for row in supplier_rows],
+        "delivery_options": delivery_options,
         "total": total,
         "page": page,
         "pages": pages,
+        "page_size": page_size_raw,
+        "page_size_options": (
+            ("20", "20"), ("100", "100"),
+            ("all", texts.get("catalog.page_size.all", "Все")),
+        ),
         "search": search,
         "selected_category": selected_category,
         "selected_subcategory": selected_subcategory,
         "selected_brand": selected_brand,
         "selected_supplier": selected_supplier,
+        "selected_delivery": selected_delivery,
         "selected_stock": selected_stock,
         "price_min_raw": price_min_raw,
         "price_max_raw": price_max_raw,
         "price_type": price_type,
-        "price_type_options": available_price_types or PRICE_TYPE_OPTIONS[:1],
+        "price_type_options": available_price_types or all_price_type_options[:1],
         "sort": sort,
-        "sort_options": SORT_OPTIONS,
-        "stock_options": STOCK_OPTIONS,
+        "sort_options": sort_options,
+        "stock_options": stock_options,
         "is_new": is_new,
         "filter_errors": filter_errors,
     }
@@ -609,14 +1027,19 @@ def product(product_id: int):
     if row is None:
         abort(404)
     return _store_page(
-        "store/product.html", product=_present_product(row, _request_price_type())
+        "store/product.html",
+        product=_present_product(row, _request_price_type()),
+        return_to=_safe_catalog_return_to(request.args.get("return_to")),
     )
 
 
 @store.post("/cart/add/<int:product_id>")
 def add_to_cart(product_id: int):
-    if _product_by_id(product_id) is None:
+    product = _product_by_id(product_id)
+    if product is None:
         abort(404)
+    if product["stock_state"] == "out_of_stock":
+        abort(409)
     quantity = _positive_int(request.form.get("quantity"), 1)
     cart = _cart()
     cart[product_id] = min(999, cart.get(product_id, 0) + quantity)
@@ -625,13 +1048,22 @@ def add_to_cart(product_id: int):
 
 
 def _product_by_id(product_id: int):
-    return get_db().execute("SELECT id FROM products WHERE id = ?", (product_id,)).fetchone()
+    return get_db().execute(
+        "SELECT id, stock_state FROM products WHERE id = ?", (product_id,)
+    ).fetchone()
 
 
 @store.get("/cart")
 def cart():
     items = _cart_items()
-    return _store_page("store/cart.html", items=items, total=_cart_total(items))
+    delivery = _cart_delivery(items)
+    return _store_page(
+        "store/cart.html",
+        items=items,
+        delivery=delivery,
+        subtotal=delivery["subtotal"],
+        total=delivery["total"],
+    )
 
 
 @store.post("/cart/change/<int:product_id>")
@@ -655,35 +1087,151 @@ def clear_cart():
     return _store_redirect("store.cart")
 
 
-PICKUP_MAPS = {
-    "mir": {
-        "map_url": "https://yandex.by/maps/org/stroitelny_magazin/107359312058/",
-        "map_embed_url": "https://yandex.by/map-widget/v1/org/stroitelny_magazin/107359312058/?ll=26.454361%2C53.456744&z=16",
-    },
-    "korelichi": {
-        "map_url": "https://yandex.by/maps/org/stroymarket/188974079429/",
-        "map_embed_url": "https://yandex.by/map-widget/v1/org/stroymarket/188974079429/?ll=26.146320%2C53.573627&z=16",
-    },
-}
-
-
 def _pickup_points():
-    points = [dict(row) for row in rows("SELECT * FROM pickup_points ORDER BY id")]
-    for point in points:
-        maps = PICKUP_MAPS.get(point["code"], {})
-        point["map_url"] = maps.get("map_url", "")
-        point["map_embed_url"] = maps.get("map_embed_url", "")
-    return points
+    # Pickup points remain a separate entity.  Contact and map fields live on
+    # pickup_points itself, rather than being duplicated in site settings.
+    return [dict(row) for row in rows("SELECT * FROM pickup_points ORDER BY id")]
+
+def _checkout_form_data() -> dict:
+    def first_value(*names: str) -> str:
+        for name in names:
+            value = request.form.get(name, "").strip()
+            if value:
+                return value
+        return ""
+
+    channel_fields = CONTACT_CHANNEL_REQUEST_FIELDS
+    form = {
+        "customer_name": request.form.get("customer_name", "").strip(),
+        "customer_phone": first_value("customer_phone", "phone"),
+        "customer_email": first_value("customer_email", "email"),
+        "pickup_point": request.form.get("pickup_point", "").strip(),
+        "comment": request.form.get("comment", "").strip(),
+        "payment_method": first_value("payment_method", "payment") or PAYMENT_METHOD_DEFAULT,
+        "contact_channels": _requested_contact_channels(),
+        "_channels_supplied": any(field in request.form for field in channel_fields),
+        "_unknown_channels": _has_unknown_contact_channels(),
+    }
+    for key, aliases in {
+        "contact_email": ("contact_email", "email_for_link"),
+        "contact_viber": ("contact_viber", "viber"),
+        "contact_telegram": ("contact_telegram", "telegram"),
+        "contact_sms": ("contact_sms", "sms"),
+        "contact_phone": ("contact_phone", "phone_for_link"),
+    }.items():
+        form[key] = first_value(*aliases)
+    generic_contact = request.form.get("contact", "").strip()
+    if not form["customer_email"] and form["contact_email"]:
+        form["customer_email"] = form["contact_email"]
+    if not form["customer_phone"]:
+        # A phone dedicated to SMS/Viber is also a valid general contact phone.
+        for value in (
+            form["contact_phone"],
+            form["contact_sms"],
+            form["contact_viber"],
+            form["contact_telegram"],
+            generic_contact,
+        ):
+            if _valid_phone(value):
+                form["customer_phone"] = value
+                break
+
+    details = {
+        "email": form["contact_email"] or form["customer_email"] or generic_contact,
+        "viber": form["contact_viber"]
+        or form["contact_phone"]
+        or form["customer_phone"]
+        or generic_contact,
+        "telegram": form["contact_telegram"]
+        or form["contact_phone"]
+        or form["customer_phone"]
+        or generic_contact,
+        "sms": form["contact_sms"]
+        or form["contact_phone"]
+        or form["customer_phone"]
+        or generic_contact,
+    }
+    form["contact_details"] = {
+        channel: value.strip() for channel, value in details.items() if value.strip()
+    }
+    return form
 
 
-def _checkout_context(items: list[dict], form: dict | None = None, errors: list[str] | None = None):
+def _valid_phone(value: str) -> bool:
+    digits = re.sub(r"\D", "", value)
+    return bool(
+        re.fullmatch(r"[+0-9()\s-]{7,40}", value) and len(digits) >= 7
+    )
+
+
+def _validate_checkout_form(
+    form: dict, points: list[dict], require_channels: bool = True
+):
+    errors: list[str] = []
+    if len(form["customer_name"]) < 2 or len(form["customer_name"]) > 120:
+        errors.append("Укажите имя покупателя.")
+    if not _valid_phone(form["customer_phone"]):
+        errors.append("Укажите корректный телефон.")
+    if form["customer_email"] and not re.fullmatch(
+        r"[^\s@]+@[^\s@]+\.[^\s@]+", form["customer_email"]
+    ):
+        errors.append("Проверьте адрес электронной почты.")
+    if (form.get("payment_method") or PAYMENT_METHOD_DEFAULT) not in PAYMENT_METHOD_VALUES:
+        errors.append("Выберите способ оплаты: ЕРИП или в магазине.")
+
+    channels = form.get("contact_channels", [])
+    if form.get("_unknown_channels"):
+        errors.append("Неизвестный способ отправки ссылки.")
+    if require_channels and not channels:
+        errors.append("Выберите хотя бы один способ отправки ссылки.")
+    for channel in channels:
+        value = form.get("contact_details", {}).get(channel, "")
+        label = CONTACT_CHANNEL_LABELS[channel]
+        if not value:
+            errors.append(f"Укажите контакт для отправки через {label}.")
+        elif channel == "email":
+            if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+                errors.append("Проверьте email для отправки ссылки.")
+        elif channel in {"sms", "viber"}:
+            if not _valid_phone(value):
+                errors.append(f"Укажите корректный телефон для {label}.")
+        elif channel == "telegram":
+            is_username = bool(re.fullmatch(r"@[A-Za-z0-9_]{3,32}", value))
+            if not is_username and not _valid_phone(value):
+                errors.append("Укажите телефон или username Telegram (например, @nickname).")
+
+    point = next((item for item in points if item["code"] == form["pickup_point"]), None)
+    if point is None:
+        errors.append("Выберите пункт выдачи.")
+    if len(form["comment"]) > 2000:
+        errors.append("Комментарий слишком длинный.")
+    return point, errors
+
+
+def _checkout_context(
+    items: list[dict],
+    form: dict | None = None,
+    errors: list[str] | None = None,
+    delivery: dict | None = None,
+):
+    delivery = delivery or _cart_delivery(items)
+    form = form or {}
+    selected_channels = form.get("contact_channels")
+    if selected_channels is None:
+        selected_channels = []
     return {
         "items": items,
-        "total": _cart_total(items),
+        "subtotal": delivery["subtotal"],
+        "delivery": delivery,
+        "total": delivery["total"],
         "points": _pickup_points(),
-        "form": form or {},
+        "form": form,
         "errors": errors or [],
         "price_type": _request_price_type(),
+        "channel_options": _public_channel_options(),
+        "selected_channels": selected_channels,
+        "payment_options": _public_payment_options(),
+        "selected_payment_method": form.get("payment_method") or PAYMENT_METHOD_DEFAULT,
     }
 
 
@@ -701,45 +1249,40 @@ def place_order():
     if not items:
         return _store_redirect("store.cart")
     points = _pickup_points()
-    form = {
-        "customer_name": request.form.get("customer_name", "").strip(),
-        "customer_phone": request.form.get("customer_phone", "").strip(),
-        "customer_email": request.form.get("customer_email", "").strip(),
-        "pickup_point": request.form.get("pickup_point", "").strip(),
-        "comment": request.form.get("comment", "").strip(),
-    }
+    form = _checkout_form_data()
+    delivery = _cart_delivery(items)
     errors: list[str] = []
     if _request_price_type() != "retail" and any(
         not item.get("price_available", True) for item in items
     ):
         errors.append("У некоторых товаров не указана выбранная цена. Удалите их из корзины или выберите другой тип цены.")
-    if len(form["customer_name"]) < 2 or len(form["customer_name"]) > 120:
-        errors.append("Укажите имя покупателя.")
-    phone_digits = re.sub(r"\D", "", form["customer_phone"])
-    if not re.fullmatch(r"[+0-9()\s-]{7,40}", form["customer_phone"]) or len(phone_digits) < 7:
-        errors.append("Укажите корректный телефон.")
-    if form["customer_email"] and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", form["customer_email"]):
-        errors.append("Проверьте адрес электронной почты.")
-    point = next((item for item in points if item["code"] == form["pickup_point"]), None)
-    if point is None:
-        errors.append("Выберите пункт выдачи.")
-    if len(form["comment"]) > 2000:
-        errors.append("Комментарий слишком длинный.")
+    point, form_errors = _validate_checkout_form(form, points)
+    errors.extend(form_errors)
     if errors:
         return _store_page(
-            "store/checkout.html", **_checkout_context(items, form=form, errors=errors)
+            "store/checkout.html",
+            **_checkout_context(items, form=form, errors=errors, delivery=delivery),
         ), 400
 
     db = get_db()
     order_number = f"SM-{datetime.now():%Y%m%d}-{secrets.token_hex(3).upper()}"
-    total = _cart_total(items)
+    customer_token = _new_customer_token()
+    contact_channels = form["contact_channels"]
+    contact_details = {
+        channel: form["contact_details"].get(channel, "")
+        for channel in contact_channels
+    }
+    is_preorder = delivery["status"] == "preorder"
+    total = delivery["total"]
     try:
         with db:
             cursor = db.execute(
                 """INSERT INTO orders
                    (order_number, customer_name, customer_phone, customer_email,
-                    pickup_point_id, comment, status, total)
-                   VALUES (?, ?, ?, ?, ?, ?, 'new', ?)""",
+                    pickup_point_id, comment, status, total, delivery_cost,
+                    delivery_note, order_type, customer_token, contact_channels,
+                    contact_details, payment_method)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     order_number,
                     form["customer_name"],
@@ -747,7 +1290,15 @@ def place_order():
                     form["customer_email"],
                     point["id"],
                     form["comment"],
+                    "preorder" if is_preorder else "new",
                     total,
+                    None if is_preorder else delivery["cost"],
+                    delivery["note"],
+                    "preorder" if is_preorder else "order",
+                    customer_token,
+                    json.dumps(contact_channels, ensure_ascii=False),
+                    json.dumps(contact_details, ensure_ascii=False),
+                    form["payment_method"],
                 ),
             )
             order_id = int(cursor.lastrowid)
@@ -772,37 +1323,320 @@ def place_order():
     _save_cart({}, _request_cart_token())
     session.pop("cart", None)
     session["last_order_id"] = order_id
-    return _store_redirect("store.order_success", order_id=order_id)
+    return _store_redirect(
+        "store.order_success", order_id=order_id, token=customer_token
+    )
+
+
+def _customer_order_row(order_id: int):
+    return get_db().execute(
+        """SELECT o.*, p.name AS pickup_name, p.address AS pickup_address
+           FROM orders o JOIN pickup_points p ON p.id = o.pickup_point_id
+           WHERE o.id = ?""",
+        (order_id,),
+    ).fetchone()
+
+
+def _valid_customer_token(order, supplied: str) -> bool:
+    expected = str(order["customer_token"] or "")
+    supplied = str(supplied or "")
+    return bool(
+        len(expected) >= 32
+        and supplied
+        and hmac.compare_digest(
+            supplied.encode("utf-8"), expected.encode("utf-8")
+        )
+    )
+
+
+def _authorized_customer_order(order_id: int, supplied: str):
+    order = _customer_order_row(order_id)
+    if order is None or not _valid_customer_token(order, supplied):
+        # Do not reveal whether an order id exists when the bearer token is bad.
+        abort(404)
+    return order
+
+
+def _order_success_page(
+    order_id: int,
+    form: dict | None = None,
+    errors: list[str] | None = None,
+    notice: str | None = None,
+):
+    order_row = _customer_order_row(order_id)
+    if order_row is None:
+        abort(404)
+    items = [
+        dict(item)
+        for item in rows(
+            "SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (order_id,)
+        )
+    ]
+    points = _pickup_points()
+    order = dict(order_row)
+    order["payment_method_label"] = _payment_method_label(order.get("payment_method"))
+    order["pickup_code"] = next(
+        (point["code"] for point in points if point["id"] == order["pickup_point_id"]),
+        "",
+    )
+    order["items_total"] = round(sum(item["line_total"] for item in items), 2)
+    if order["order_type"] == "preorder" and order["delivery_cost"] is not None:
+        order["total"] = round(order["items_total"] + order["delivery_cost"], 2)
+    channels, details = _order_contacts(order)
+    order["contact_channels"] = channels
+    order["contact_details"] = details
+    order["masked_contacts"] = {
+        channel: _mask_contact(details.get(channel, "")) for channel in channels
+    }
+    form = form or {}
+    selected_channels = (
+        form.get("contact_channels") if form.get("_channels_supplied") else channels
+    )
+    return _store_page(
+        "store/success.html",
+        order=order,
+        items=items,
+        points=points,
+        form=form,
+        errors=errors or [],
+        notice=notice,
+        channel_options=_public_channel_options(),
+        selected_channels=selected_channels,
+    )
 
 
 @store.get("/order/success")
 def order_success():
-    order_id = request.args.get("order_id") or session.get("last_order_id")
+    # A session's last_order_id is only a redirect convenience, never an
+    # authorization mechanism.  The bearer token is required on every GET.
+    order_id = request.args.get("order_id")
+    token = request.args.get("token") or request.args.get("customer_token") or ""
     try:
         order_id = int(order_id)
     except (TypeError, ValueError):
         abort(404)
     if order_id <= 0:
         abort(404)
-    order = get_db().execute(
-        """SELECT o.*, p.name AS pickup_name, p.address AS pickup_address
-           FROM orders o JOIN pickup_points p ON p.id = o.pickup_point_id
-           WHERE o.id = ?""",
-        (order_id,),
-    ).fetchone()
+    _authorized_customer_order(order_id, token)
+    return _order_success_page(order_id)
+
+
+def _prepare_saved_order_form(form: dict, order, points: list[dict]):
+    """Fill omitted fields from the authorized order, not from the session."""
+    order = dict(order)
+    existing_channels, existing_details = _order_contacts(order)
+    if not form["_channels_supplied"]:
+        form["contact_channels"] = existing_channels
+    if not any(request.form.get(field, "").strip() for field in ("payment_method", "payment")):
+        form["payment_method"] = str(order.get("payment_method") or PAYMENT_METHOD_DEFAULT)
+    channel_fields = {
+        "email": ("contact_email", "email_for_link", "customer_email", "email", "contact"),
+        "viber": (
+            "contact_viber", "viber", "contact_phone", "phone_for_link",
+            "customer_phone", "phone", "contact",
+        ),
+        "telegram": (
+            "contact_telegram", "telegram", "contact_phone", "phone_for_link",
+            "customer_phone", "phone", "contact",
+        ),
+        "sms": (
+            "contact_sms", "sms", "contact_phone", "phone_for_link",
+            "customer_phone", "phone", "contact",
+        ),
+    }
+    for channel in form["contact_channels"]:
+        # Blank inputs mean “keep the saved contact”, including when the
+        # checkboxes are submitted again by the finalize form.
+        if not any(request.form.get(field, "").strip() for field in channel_fields[channel]):
+            form["contact_details"][channel] = (
+                existing_details.get(channel)
+                or form["contact_details"].get(channel, "")
+            )
+
+    if not form["pickup_point"]:
+        form["pickup_point"] = next(
+            (point["code"] for point in points if point["id"] == order["pickup_point_id"]),
+            "",
+        )
+    if "comment" not in request.form:
+        form["comment"] = str(order.get("comment") or "")
+    # Compact confirmation forms need only the token.  Finalize forms may edit
+    # these values; omitted values remain unchanged.
+    general_fields = {
+        "customer_phone": ("customer_phone", "phone"),
+        "customer_email": (
+            "customer_email", "email", "contact_email", "email_for_link",
+        ),
+    }
+    if "customer_name" not in request.form:
+        form["customer_name"] = str(order.get("customer_name") or "")
+    for key, aliases in general_fields.items():
+        has_general_input = any(
+            request.form.get(alias, "").strip() for alias in aliases
+        )
+        if key == "customer_phone" and not has_general_input:
+            # A dedicated valid phone may have been used as the fallback in
+            # _checkout_form_data(); do not overwrite that new value.
+            has_general_input = any(
+                _valid_phone(request.form.get(field, ""))
+                for field in (
+                    "contact_phone", "phone_for_link", "contact_sms", "sms",
+                    "contact_viber", "viber", "contact_telegram", "telegram", "contact",
+                )
+            )
+        if not has_general_input:
+            form[key] = str(order.get(key) or "")
+    return form
+
+
+def _confirmation_values(order, point: dict, form: dict) -> tuple:
+    confirmed_at = _utc_now()
+    return (
+        form["customer_name"],
+        form["customer_phone"],
+        form["customer_email"],
+        point["id"],
+        form["comment"],
+        json.dumps(form["contact_channels"], ensure_ascii=False),
+        json.dumps(
+            {
+                channel: form["contact_details"].get(channel, "")
+                for channel in form["contact_channels"]
+            },
+            ensure_ascii=False,
+        ),
+        confirmed_at,
+        point["id"],
+        point["name"],
+        point["address"],
+        order["id"],
+    )
+
+
+@store.post("/order/<int:order_id>/finalize")
+@store.post("/preorder/<int:order_id>/finalize")
+def finalize_preorder(order_id: int):
+    db = get_db()
+    order = db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     if order is None:
         abort(404)
-    items = rows("SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (order_id,))
-    return _store_page(
-        "store/success.html", order=dict(order), items=[dict(item) for item in items]
+    token = (
+        request.form.get("customer_token")
+        or request.form.get("token")
+        or request.args.get("token")
+        or request.args.get("customer_token")
+        or ""
+    )
+    _authorized_customer_order(order_id, token)
+    if order["confirmed_at"]:
+        return _order_success_page(
+            order_id, notice="Заказ уже подтверждён. Повторная отправка не требуется."
+        ), 409
+    if order["order_type"] != "preorder":
+        abort(404)
+    if order["delivery_cost"] is None:
+        return _order_success_page(
+            order_id, errors=["Стоимость доставки ещё не согласована менеджером."]
+        ), 400
+
+    items = [
+        dict(item)
+        for item in rows(
+            "SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (order_id,)
+        )
+    ]
+    points = _pickup_points()
+    form = _prepare_saved_order_form(_checkout_form_data(), order, points)
+    point, errors = _validate_checkout_form(form, points)
+    if errors:
+        return _order_success_page(order_id, form=form, errors=errors), 400
+
+    total = round(
+        sum(item["line_total"] for item in items) + float(order["delivery_cost"]), 2
+    )
+    values = _confirmation_values(order, point, form)
+    with db:
+        cursor = db.execute(
+            """UPDATE orders SET customer_name = ?, customer_phone = ?,
+               customer_email = ?, pickup_point_id = ?, comment = ?, status = 'new',
+               order_type = 'order', total = ?, contact_channels = ?,
+               contact_details = ?, confirmed_at = ?, confirmed_pickup_point_id = ?,
+               confirmed_pickup_name = ?, confirmed_pickup_address = ?,
+               updated_at = CURRENT_TIMESTAMP
+               WHERE id = ? AND order_type = 'preorder' AND confirmed_at IS NULL""",
+            (
+                values[0], values[1], values[2], values[3], values[4], total,
+                values[5], values[6], values[7], values[8], values[9], values[10],
+                values[11],
+            ),
+        )
+        if cursor.rowcount != 1:
+            db.rollback()
+            return _order_success_page(
+                order_id, notice="Заказ уже подтверждён. Повторная отправка не требуется."
+            ), 409
+    session["last_order_id"] = order_id
+    return _store_redirect(
+        "store.order_success", order_id=order_id, token=order["customer_token"]
+    )
+
+
+@store.post("/preorder/<int:order_id>/confirm")
+@store.post("/order/<int:order_id>/confirm")
+def confirm_order(order_id: int):
+    """Confirm an ordinary order, or finalize an approved preorder."""
+    db = get_db()
+    order = db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if order is None:
+        abort(404)
+    token = (
+        request.form.get("customer_token")
+        or request.form.get("token")
+        or request.args.get("token")
+        or request.args.get("customer_token")
+        or ""
+    )
+    _authorized_customer_order(order_id, token)
+    if order["confirmed_at"]:
+        return _order_success_page(
+            order_id, notice="Заказ уже подтверждён. Повторная отправка не требуется."
+        ), 409
+    if order["order_type"] == "preorder":
+        return finalize_preorder(order_id)
+
+    points = _pickup_points()
+    form = _prepare_saved_order_form(_checkout_form_data(), order, points)
+    point, errors = _validate_checkout_form(form, points)
+    if errors:
+        return _order_success_page(order_id, form=form, errors=errors), 400
+    values = _confirmation_values(order, point, form)
+    with db:
+        cursor = db.execute(
+            """UPDATE orders SET customer_name = ?, customer_phone = ?,
+               customer_email = ?, pickup_point_id = ?, comment = ?,
+               contact_channels = ?, contact_details = ?, confirmed_at = ?,
+               confirmed_pickup_point_id = ?, confirmed_pickup_name = ?,
+               confirmed_pickup_address = ?, updated_at = CURRENT_TIMESTAMP
+               WHERE id = ? AND confirmed_at IS NULL""",
+            values,
+        )
+        if cursor.rowcount != 1:
+            db.rollback()
+            return _order_success_page(
+                order_id, notice="Заказ уже подтверждён. Повторная отправка не требуется."
+            ), 409
+    session["last_order_id"] = order_id
+    return _store_redirect(
+        "store.order_success", order_id=order_id, token=order["customer_token"]
     )
 
 
 @store.get("/info/<page>")
 def info(page: str):
-    if page not in INFO_PAGES:
+    pages = get_site_content()["info_pages"]
+    if page not in pages:
         abort(404)
-    content = INFO_PAGES[page]
+    content = pages[page]
     return _store_page(
         "store/info.html",
         page=page,
@@ -813,42 +1647,252 @@ def info(page: str):
     )
 
 
-def _order_with_items(row) -> dict:
+def _order_with_items(row, include_importer: bool = False) -> dict:
     order = dict(row)
-    order["items"] = [
-        dict(item)
-        for item in rows("SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (order["id"],))
-    ]
+    order["payment_method_label"] = _payment_method_label(order.get("payment_method"))
+    if include_importer:
+        item_rows = rows(
+            """SELECT oi.*, COALESCE(
+                   NULLIF(TRIM(product_by_id.importer), ''),
+                   NULLIF(TRIM(product_by_sku.importer), ''),
+                   ''
+               ) AS importer, COALESCE(
+                   NULLIF(TRIM(product_by_id.image_url), ''),
+                   NULLIF(TRIM(product_by_sku.image_url), ''),
+                   ''
+               ) AS image_url
+               FROM order_items oi
+               LEFT JOIN products product_by_id ON product_by_id.id = oi.product_id
+               LEFT JOIN products product_by_sku ON product_by_sku.sku = oi.sku
+               WHERE oi.order_id = ? ORDER BY oi.id""",
+            (order["id"],),
+        )
+    else:
+        item_rows = rows(
+            "SELECT * FROM order_items WHERE order_id = ? ORDER BY id",
+            (order["id"],),
+        )
+    order["items"] = [dict(item) for item in item_rows]
+    order["items_total"] = round(sum(item["line_total"] for item in order["items"]), 2)
+    order["delivery_pending"] = (
+        order["order_type"] == "preorder" and order["delivery_cost"] is None
+    )
+    order["can_finalize"] = (
+        order["order_type"] == "preorder"
+        and order["delivery_cost"] is not None
+        and not order.get("confirmed_at")
+    )
+    channels, details = _order_contacts(order)
+    order["contact_channels"] = channels
+    order["contact_details"] = details
+    order["masked_contacts"] = {
+        channel: _mask_contact(details.get(channel, "")) for channel in channels
+    }
+    order["can_send_link"] = not order["delivery_pending"]
     return order
 
 
-def _all_orders() -> list[dict]:
-    order_rows = rows(
-        """SELECT o.*, p.name AS pickup_name, p.address AS pickup_address
-           FROM orders o JOIN pickup_points p ON p.id = o.pickup_point_id
-           ORDER BY o.id DESC"""
+def _as_utc(value: datetime) -> datetime:
+    """Treat naive SQLite timestamps as UTC and normalize aware values."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _parse_order_datetime(value) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return _as_utc(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        return _as_utc(datetime.fromisoformat(text))
+    except ValueError:
+        return None
+
+
+def _order_status_statistics() -> dict:
+    """Calculate all-time counts and sums for each visible order status."""
+    statistics = {
+        status: {"count": 0, "total": 0.0} for status in ORDER_STATUSES
+    }
+    for row in rows("SELECT status, total FROM orders"):
+        status = row["status"]
+        if status not in statistics:
+            continue
+        statistics[status]["count"] += 1
+        statistics[status]["total"] += float(row["total"] or 0)
+    for values in statistics.values():
+        values["total"] = round(values["total"], 2)
+    return statistics
+
+
+def _all_orders(
+    status: str | None = None, include_importer: bool = False
+) -> list[dict]:
+    query = """SELECT o.*, p.name AS pickup_name, p.address AS pickup_address
+               FROM orders o JOIN pickup_points p ON p.id = o.pickup_point_id"""
+    params: tuple[str, ...] = ()
+    if status is not None:
+        query += " WHERE o.status = ?"
+        params = (status,)
+    query += " ORDER BY o.id DESC"
+    return [
+        _order_with_items(row, include_importer=include_importer)
+        for row in rows(query, params)
+    ]
+
+
+def _render_admin_orders(
+    http_status: int = 200, selected_status: str | None = None
+):
+    if selected_status is not None and selected_status not in ORDER_STATUSES:
+        abort(400, description="Неизвестный статус заказа.")
+    order_list = _all_orders(selected_status, include_importer=True)
+    now_ms = datetime.now(timezone.utc).timestamp() * 1000
+    for order in order_list:
+        order["link_url"] = (
+            _order_link(order) if order["can_send_link"] and order["customer_token"] else ""
+        )
+        created_at = _parse_order_datetime(order.get("created_at"))
+        created_at_ms = (
+            int(created_at.timestamp() * 1000) if created_at is not None else None
+        )
+        order["created_at_ms"] = created_at_ms if created_at_ms is not None else ""
+        if created_at_ms is None:
+            order["elapsed_display"] = "—"
+        else:
+            elapsed_seconds = max(0, int((now_ms - created_at_ms) / 1000))
+            order["elapsed_display"] = _format_elapsed(elapsed_seconds)
+    rendered = render_template(
+        "admin/orders.html",
+        orders=order_list,
+        statuses=ORDER_STATUSES,
+        status_stats=_order_status_statistics(),
+        selected_status=selected_status,
+        channel_options=CONTACT_CHANNEL_OPTIONS,
     )
-    return [_order_with_items(row) for row in order_rows]
+    if http_status == 200:
+        return rendered
+    return rendered, http_status
+
+
+@admin.route("/login", methods=["GET", "POST"])
+def login():
+    if not current_app.config.get("ADMIN_AUTH_REQUIRED", True) or admin_authenticated():
+        return redirect(url_for("admin.orders"))
+    next_url = request.values.get("next", "")
+    if (
+        not next_url.startswith("/")
+        or next_url.startswith("//")
+        or "\\" in next_url
+    ):
+        next_url = url_for("admin.orders")
+    error = None
+    configured = bool(
+        current_app.config.get("ADMIN_PASSWORD_HASH")
+        or current_app.config.get("ADMIN_PASSWORD")
+    )
+    if request.method == "POST":
+        if not configured:
+            error = "Админ-пароль не настроен. Задайте CMS_ADMIN_PASSWORD или CMS_ADMIN_PASSWORD_HASH."
+            status = 503
+        elif admin_password_valid(request.form.get("password", "")):
+            session.clear()
+            session["admin_authenticated"] = True
+            # A fresh CSRF token after authentication also rotates the session
+            # state that was present on the login form.
+            session["_csrf_token"] = csrf_token()
+            return redirect(next_url)
+        else:
+            error = "Неверный пароль администратора."
+            status = 401
+        return render_template(
+            "admin/login.html", error=error, next_url=next_url, configured=configured
+        ), status
+    return render_template(
+        "admin/login.html", error=None, next_url=next_url, configured=configured
+    )
+
+
+@admin.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("admin.login"))
 
 
 @admin.get("/orders")
 def orders():
-    return render_template("admin/orders.html", orders=_all_orders(), statuses=ORDER_STATUSES)
+    return _render_admin_orders(selected_status=request.args.get("status") or None)
+
+
+@admin.post("/orders/<int:order_id>/mark-sent")
+@admin.post("/orders/<int:order_id>/send-link")  # Legacy URL; manual marking only.
+def mark_order_link_sent(order_id: int):
+    """Record that the manager copied and sent the link manually.
+
+    Automatic email/messenger sending is intentionally not available.  The
+    legacy /send-link URL is retained only so old manual forms keep working;
+    any attempt to request automatic sending is rejected.
+    """
+    if request.form.get("action") != "mark_sent":
+        abort(
+            400,
+            description="Автоматическая отправка отключена. Скопируйте ссылку и отправьте её вручную.",
+        )
+
+    row = _customer_order_row(order_id)
+    if row is None:
+        abort(404)
+    order = _order_with_items(row)
+    if not order["can_send_link"]:
+        abort(400, description="Сначала согласуйте стоимость доставки.")
+    if not order["customer_token"]:
+        abort(400, description="Для заказа не создан секретный токен.")
+
+    db = get_db()
+    db.execute(
+        "UPDATE orders SET link_sent_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (_utc_now(), order_id),
+    )
+    db.commit()
+    return _render_admin_orders()
 
 
 @admin.post("/orders/<int:order_id>/status")
 def update_order_status(order_id: int):
-    status = request.form.get("status", "")
+    db = get_db()
+    order = db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
+    if order is None:
+        abort(404)
+    status = request.form.get("status") or order["status"]
     if status not in ORDER_STATUSES:
         abort(400)
-    db = get_db()
-    cursor = db.execute(
-        "UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        (status, order_id),
+
+    delivery_raw = request.form.get("delivery_cost")
+    if delivery_raw is None:
+        delivery_cost = order["delivery_cost"]
+    elif not delivery_raw.strip():
+        delivery_cost = None if order["order_type"] == "preorder" else 0.0
+    else:
+        delivery_cost = _parse_price(delivery_raw.strip())
+        if delivery_cost is None:
+            abort(400)
+    items_total = db.execute(
+        "SELECT COALESCE(SUM(line_total), 0) FROM order_items WHERE order_id = ?",
+        (order_id,),
+    ).fetchone()[0]
+    total = round(items_total + float(delivery_cost or 0), 2)
+    db.execute(
+        """UPDATE orders SET status = ?, delivery_cost = ?, total = ?,
+           updated_at = CURRENT_TIMESTAMP WHERE id = ?""",
+        (status, delivery_cost, total, order_id),
     )
     db.commit()
-    if cursor.rowcount == 0:
-        abort(404)
     return redirect(url_for("admin.orders"))
 
 

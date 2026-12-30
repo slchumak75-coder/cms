@@ -13,6 +13,9 @@
     importFile: null,
     lastImport: null,
     currentProduct: null,
+    siteContent: null,
+    siteFields: [],
+    pickupPoints: [],
   };
 
   const main = document.getElementById('main');
@@ -21,7 +24,7 @@
   const globalSearch = document.getElementById('global-search');
   const sidebar = document.getElementById('sidebar');
   const numberFormat = new Intl.NumberFormat('ru-RU');
-  const titles = { overview: 'Обзор', products: 'Товары', categories: 'Категории', import: 'Импорт XLSX' };
+  const titles = { overview: 'Обзор', products: 'Товары', categories: 'Категории', site: 'Сайт', pickups: 'Пункты выдачи', import: 'Импорт XLSX' };
   const stockLabels = { in_stock: 'В наличии', low_stock: 'В наличии, мало', out_of_stock: 'Нет в наличии', unknown: 'Не указано' };
   let searchTimer = null;
 
@@ -70,11 +73,48 @@
     return Number.isFinite(number) ? `${numberFormat.format(number)} ₽` : esc(value);
   }
 
-  function fmtDate(value) {
+  function fmtDate(value, includeMidnight = true) {
     if (!value) return '—';
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return String(value);
-    return date.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const text = String(value).trim();
+    const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?$/i);
+    const short = text.match(/^(\d{2})[.-](\d{2})[.-](\d{4})(?:[T\s]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?$/i);
+    const match = iso || short;
+    if (match) {
+      const year = iso ? match[1] : match[3];
+      const month = match[2];
+      const day = iso ? match[3] : match[1];
+      const hour = match[4] ? Number(match[4]) : 0;
+      const minute = match[5] ? Number(match[5]) : 0;
+      const second = match[6] ? Number(match[6]) : 0;
+      const probe = new Date(0);
+      probe.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+      probe.setUTCHours(hour, minute, second, 0);
+      if (
+        probe.getUTCFullYear() !== Number(year) ||
+        probe.getUTCMonth() !== Number(month) - 1 ||
+        probe.getUTCDate() !== Number(day) ||
+        probe.getUTCHours() !== hour ||
+        probe.getUTCMinutes() !== minute ||
+        probe.getUTCSeconds() !== second
+      ) return text;
+      const hasTime = match[4] && (includeMidnight || hour || minute || second);
+      const time = hasTime
+        ? ` ${match[4]}:${match[5]}${match[6] ? `:${match[6]}` : ''}`
+        : '';
+      return `${day}-${month}-${year}${time}`;
+    }
+
+    // Keep support for other date strings without changing recognized values.
+    const date = new Date(text);
+    if (Number.isNaN(date.getTime())) return text;
+    const pad = number => String(number).padStart(2, '0');
+    const hasTime = /\d{2}:\d{2}/.test(text) &&
+      (includeMidnight || date.getHours() || date.getMinutes() || date.getSeconds());
+    const hasSeconds = /\d{2}:\d{2}:\d{2}/.test(text);
+    const time = hasTime
+      ? ` ${pad(date.getHours())}:${pad(date.getMinutes())}${hasSeconds ? `:${pad(date.getSeconds())}` : ''}`
+      : '';
+    return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()}${time}`;
   }
 
   function textWithBreaks(value) {
@@ -104,6 +144,11 @@
 
   async function api(url, options = {}) {
     const config = { ...options, headers: { ...(options.headers || {}) } };
+    const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+    const method = String(config.method || 'GET').toUpperCase();
+    if (csrfMeta && !['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(method)) {
+      config.headers['X-CSRF-Token'] = csrfMeta.content;
+    }
     if (config.body && !(config.body instanceof FormData) && !config.headers['Content-Type']) {
       config.headers['Content-Type'] = 'application/json';
     }
@@ -167,6 +212,8 @@
     if (view === 'overview') renderOverview();
     if (view === 'products') renderProducts();
     if (view === 'categories') renderCategories();
+    if (view === 'site') renderSite();
+    if (view === 'pickups') renderPickups();
     if (view === 'import') renderImport();
   }
 
@@ -399,6 +446,144 @@
     }
   }
 
+  function siteFieldMarkup(field) {
+    const value = state.siteContent.texts[field.key] ?? '';
+    const id = `site-${field.key.replace(/[^a-z0-9]/g, '-')}`;
+    if (field.type === 'textarea') {
+      return `<div class="form-field full"><label for="${id}">${esc(field.label)}</label><textarea class="textarea site-textarea" id="${id}" data-site-key="${esc(field.key)}">${esc(value)}</textarea></div>`;
+    }
+    return `<div class="form-field"><label for="${id}">${esc(field.label)}</label><input class="input" id="${id}" data-site-key="${esc(field.key)}" type="text" value="${esc(value)}"></div>`;
+  }
+
+  function siteTemplate() {
+    const sections = [...new Set(state.siteFields.map(field => field.section))];
+    const sectionMarkup = sections.map(section => {
+      const fields = state.siteFields.filter(field => field.section === section);
+      const sectionLabel = fields[0]?.section_label || section;
+      return `<section class="panel site-section"><div class="panel-header"><div><h3 class="panel-title">${esc(sectionLabel)}</h3><p class="panel-subtitle">Тексты и данные, которые видит покупатель</p></div></div><div class="form-grid">${fields.map(siteFieldMarkup).join('')}</div></section>`;
+    }).join('');
+    const pages = Object.entries(state.siteContent.info_pages).map(([slug, page]) => `
+      <details class="panel site-page-panel">
+        <summary><strong>${esc(page.title)}</strong><span>/store/info/${esc(slug)}</span></summary>
+        <div class="form-grid">
+          <div class="form-field full"><label>Заголовок страницы</label><input class="input" data-page-title="${esc(slug)}" type="text" value="${esc(page.title)}"></div>
+          <div class="form-field full"><label>Абзацы</label><textarea class="textarea site-textarea" data-page-body="${esc(slug)}">${esc(page.paragraphs.join('\\n\\n'))}</textarea><span class="form-hint">Разделяйте абзацы пустой строкой.</span></div>
+        </div>
+      </details>`).join('');
+    return `
+      <div class="page-heading"><div><h2>Содержимое сайта</h2><p>Одна настройка для всего сайта. Товары, заказы и пункты выдачи остаются отдельными разделами.</p></div><div class="heading-actions"><a class="button button-secondary" href="/store/" target="_blank" rel="noopener">Открыть сайт</a></div></div>
+      <form id="site-content-form">
+        <div class="site-sections">${sectionMarkup}</div>
+        <section class="panel site-pages-section"><div class="panel-header"><div><h3 class="panel-title">Информационные страницы</h3><p class="panel-subtitle">Заголовки и тексты открываются по прежним адресам</p></div></div><div class="site-page-list">${pages}</div></section>
+        <div class="site-save-bar"><span>Изменения применяются сразу после сохранения.</span><button class="button button-primary" type="submit">${icon('check')} Сохранить сайт</button></div>
+      </form>`;
+  }
+
+  async function renderSite() {
+    const view = state.view;
+    loading('Загружаем содержимое сайта…');
+    try {
+      const data = await api('/api/site-content');
+      if (state.view !== view) return;
+      state.siteContent = data.content;
+      state.siteFields = data.fields || [];
+      main.innerHTML = siteTemplate();
+    } catch (error) {
+      if (state.view === view) errorState(error);
+    }
+  }
+
+  async function saveSite(form) {
+    const content = JSON.parse(JSON.stringify(state.siteContent));
+    form.querySelectorAll('[data-site-key]').forEach(input => {
+      content.texts[input.dataset.siteKey] = input.value;
+    });
+    Object.keys(content.info_pages).forEach(slug => {
+      const title = Array.from(form.querySelectorAll('[data-page-title]')).find(input => input.dataset.pageTitle === slug);
+      const body = Array.from(form.querySelectorAll('[data-page-body]')).find(input => input.dataset.pageBody === slug);
+      content.info_pages[slug] = {
+        title: title ? title.value : content.info_pages[slug].title,
+        paragraphs: body ? body.value.split(/\n\s*\n/).map(value => value.trim()).filter(Boolean) : content.info_pages[slug].paragraphs,
+      };
+    });
+    const button = form.querySelector('[type="submit"]');
+    if (button) { button.disabled = true; button.textContent = 'Сохраняем…'; }
+    try {
+      const result = await api('/api/site-content', { method: 'PUT', body: JSON.stringify({ content }) });
+      state.siteContent = result.content;
+      toast('Содержимое сайта сохранено');
+      await renderSite();
+    } catch (error) {
+      toast(error.message, 'error');
+      if (button) { button.disabled = false; button.innerHTML = `${icon('check')} Сохранить сайт`; }
+    }
+  }
+
+  function pickupTemplate() {
+    const cards = state.pickupPoints.map(point => `
+      <section class="panel pickup-admin-card">
+        <div class="panel-header"><div><h3 class="panel-title">${esc(point.name)}</h3><p class="panel-subtitle">${esc(point.code)} · ${esc(point.address)}</p></div><div class="row-actions"><button class="row-action" data-action="edit-pickup" data-id="${point.id}" title="Редактировать">${icon('edit')}</button></div></div>
+        <div class="pickup-admin-details"><span>${esc(point.phone || 'Телефон не указан')}</span><span>${esc(point.schedule || 'График не указан')}</span>${point.map_url ? `<a href="${esc(point.map_url)}" target="_blank" rel="noopener noreferrer">Открыть карту ↗</a>` : ''}</div>
+      </section>`).join('');
+    return `<div class="page-heading"><div><h2>Пункты выдачи</h2><p>Отдельная сущность: адреса, телефоны, графики и карты используются в витрине и заказах.</p></div><div class="heading-actions"><button class="button button-primary" data-action="add-pickup">${icon('plus')} Добавить пункт</button></div></div><div class="pickup-admin-grid">${cards || '<div class="panel empty-state">Пунктов выдачи пока нет</div>'}</div>`;
+  }
+
+  async function renderPickups() {
+    const view = state.view;
+    loading('Загружаем пункты выдачи…');
+    try {
+      const data = await api('/api/pickup-points');
+      if (state.view !== view) return;
+      state.pickupPoints = data.pickup_points || [];
+      main.innerHTML = pickupTemplate();
+    } catch (error) {
+      if (state.view === view) errorState(error);
+    }
+  }
+
+  function pickupFormMarkup(point = {}) {
+    const id = point.id || '';
+    const field = (label, name, required = false) => `<div class="form-field${name === 'address' || name === 'map_url' || name === 'map_embed_url' ? ' full' : ''}"><label for="pickup-${name}">${esc(label)}${required ? ' <span class="required">*</span>' : ''}</label><input class="input" id="pickup-${name}" name="${name}" type="text" value="${esc(point[name] || '')}"${required ? ' required' : ''}></div>`;
+    return `<div class="modal-backdrop"><div class="modal modal-large" role="dialog" aria-modal="true" aria-label="Пункт выдачи"><div class="modal-header"><div><h2>${id ? 'Редактирование пункта' : 'Новый пункт выдачи'}</h2><p>Эти данные не смешиваются с текстами сайта</p></div><button class="modal-close" data-action="close-modal" aria-label="Закрыть">${icon('close')}</button></div><form id="pickup-point-form" data-id="${id}"><div class="modal-body"><div class="form-grid">
+      ${field('Код', 'code', true)}${field('Название', 'name', true)}
+      ${field('Адрес', 'address', true)}${field('График', 'schedule')}
+      ${field('Телефон', 'phone')}${field('Телефон для tel:', 'phone_href')}
+      ${field('Ссылка на Яндекс Карты', 'map_url')}${field('Ссылка для встраиваемой карты', 'map_embed_url')}
+    </div></div><div class="modal-footer">${id ? `<button type="button" class="button button-danger" data-action="delete-pickup" data-id="${id}">${icon('trash')} Удалить</button>` : ''}<button type="button" class="button button-secondary" data-action="close-modal">Отмена</button><button type="submit" class="button button-primary">${icon('check')} Сохранить</button></div></form></div></div>`;
+  }
+
+  async function openPickupForm(id = null) {
+    let point = {};
+    if (id) point = state.pickupPoints.find(item => item.id === Number(id)) || {};
+    modalRoot.innerHTML = pickupFormMarkup(point);
+  }
+
+  async function savePickup(form) {
+    const id = form.dataset.id;
+    const data = Object.fromEntries(new FormData(form).entries());
+    const button = form.querySelector('[type="submit"]');
+    if (button) { button.disabled = true; button.textContent = 'Сохраняем…'; }
+    try {
+      await api(id ? `/api/pickup-points/${id}` : '/api/pickup-points', { method: id ? 'PUT' : 'POST', body: JSON.stringify(data) });
+      closeModal();
+      toast(id ? 'Пункт выдачи обновлён' : 'Пункт выдачи добавлен');
+      if (state.view === 'pickups') await renderPickups();
+    } catch (error) {
+      toast(error.message, 'error');
+      if (button) { button.disabled = false; button.innerHTML = `${icon('check')} Сохранить`; }
+    }
+  }
+
+  async function deletePickup(id) {
+    if (!window.confirm('Удалить этот пункт выдачи?')) return;
+    try {
+      await api(`/api/pickup-points/${id}`, { method: 'DELETE' });
+      closeModal();
+      toast('Пункт выдачи удалён');
+      if (state.view === 'pickups') await renderPickups();
+    } catch (error) { toast(error.message, 'error'); }
+  }
+
   function detailItem(label, value) {
     return `<div class="detail-item"><div class="detail-label">${esc(label)}</div><div class="detail-value">${value === null || value === undefined || value === '' ? '—' : esc(value)}</div></div>`;
   }
@@ -417,7 +602,7 @@
       ].filter(([, value]) => value);
       modalRoot.innerHTML = `<div class="modal-backdrop"><div class="modal modal-large" role="dialog" aria-modal="true" aria-label="Карточка товара"><div class="modal-header"><div><h2>Карточка товара</h2><p>${esc(product.sku)} · ${esc(product.source_file || 'ручное добавление')}</p></div><button class="modal-close" data-action="close-modal" aria-label="Закрыть">${icon('close')}</button></div><div class="modal-body">
         <div class="detail-hero">${imageMarkup(product, true)}<div class="detail-hero-info"><h3>${esc(product.name)}</h3><div class="detail-hero-meta">${stockBadge(product.stock_state)}<span class="tag">${esc(product.brand || 'Без бренда')}</span></div></div></div>
-        <div class="detail-grid">${detailItem('Артикул', product.sku)}${detailItem('Розничная цена', fmtPrice(product.retail_price))}${detailItem('Оптовая цена', fmtPrice(product.wholesale_price))}${detailItem('Категория', product.category)}${detailItem('Подкатегория', product.subcategory)}${detailItem('Поставщик', product.supplier)}${detailItem('Страна', product.country)}${detailItem('Производитель', product.manufacturer)}${detailItem('Единица измерения', product.unit)}${detailItem('Минимальное количество', product.min_quantity)}${detailItem('Срок доставки', product.delivery_time)}${detailItem('Стоимость доставки', product.delivery_cost)}${detailItem('Гарантия, мес.', product.warranty_months)}${detailItem('Длина', product.length)}${detailItem('Ширина', product.width)}${detailItem('Высота', product.height)}${detailItem('Вес', product.weight)}${detailItem('Обновлён', fmtDate(product.updated_at))}</div>
+        <div class="detail-grid">${detailItem('Артикул', product.sku)}${detailItem('Розничная цена', fmtPrice(product.retail_price))}${detailItem('Оптовая цена', fmtPrice(product.wholesale_price))}${detailItem('Категория', product.category)}${detailItem('Подкатегория', product.subcategory)}${detailItem('Поставщик', product.supplier)}${detailItem('Страна', product.country)}${detailItem('Производитель', product.manufacturer)}${detailItem('Единица измерения', product.unit)}${detailItem('Минимальное количество', product.min_quantity)}${detailItem('Срок доставки', fmtDate(product.delivery_time, false))}${detailItem('Стоимость доставки', product.delivery_cost)}${detailItem('Гарантия, мес.', product.warranty_months)}${detailItem('Длина', product.length)}${detailItem('Ширина', product.width)}${detailItem('Высота', product.height)}${detailItem('Вес', product.weight)}${detailItem('Обновлён', fmtDate(product.updated_at))}</div>
         ${descriptions.map(([label, value]) => `<div class="description-block"><h4>${esc(label)}</h4><div class="description-text">${textWithBreaks(value)}</div></div>`).join('')}
         <details class="raw-details"><summary>Исходные данные из XLSX</summary><pre>${esc(JSON.stringify(product.raw_json || {}, null, 2))}</pre></details>
       </div><div class="modal-footer"><button class="button button-danger" data-action="delete-product" data-id="${product.id}">${icon('trash')} Удалить</button><button class="button button-secondary" data-action="edit-product" data-id="${product.id}">${icon('edit')} Редактировать</button><button class="button button-primary" data-action="close-modal">Готово</button></div></div></div>`;
@@ -530,6 +715,9 @@
     if (action === 'delete-product') deleteProduct(id);
     if (action === 'close-modal') closeModal();
     if (action === 'add-product') openProductForm();
+    if (action === 'add-pickup') openPickupForm();
+    if (action === 'edit-pickup') openPickupForm(id);
+    if (action === 'delete-pickup') deletePickup(id);
     if (action === 'view-products') setView('products');
     if (action === 'go-import') setView('import');
     if (action === 'view-category') {
@@ -549,7 +737,7 @@
   }
 
   function bindEvents() {
-    document.querySelectorAll('.nav-item').forEach(item => item.addEventListener('click', () => setView(item.dataset.view)));
+    document.querySelectorAll('.nav-item[data-view]').forEach(item => item.addEventListener('click', () => setView(item.dataset.view)));
     document.getElementById('add-button').addEventListener('click', () => openProductForm());
     document.getElementById('export-button').addEventListener('click', exportCatalog);
     document.getElementById('mobile-menu').addEventListener('click', () => sidebar.classList.toggle('open'));
@@ -571,6 +759,9 @@
       if (event.target.id === 'file-input') return;
       const element = event.target.closest('[data-action]');
       if (element) handleAction(element.dataset.action, element);
+    });
+    main.addEventListener('submit', event => {
+      if (event.target.id === 'site-content-form') { event.preventDefault(); saveSite(event.target); }
     });
     main.addEventListener('input', event => {
       if (event.target.dataset.filter === 'search') {
@@ -609,6 +800,7 @@
     });
     modalRoot.addEventListener('submit', event => {
       if (event.target.id === 'product-form') { event.preventDefault(); saveProduct(event.target); }
+      if (event.target.id === 'pickup-point-form') { event.preventDefault(); savePickup(event.target); }
     });
     document.addEventListener('keydown', event => { if (event.key === 'Escape') closeModal(); });
   }

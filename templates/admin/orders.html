@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Заказы — CMS</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='store.css', v='store-ui-71') }}">
-  <script src="{{ url_for('static', filename='orders.js', v='orders-3') }}" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='store.css', v='store-ui-72') }}">
+  <script src="{{ url_for('static', filename='orders.js', v='orders-4') }}" defer></script>
 </head>
 <body class="admin-orders-page">
   {% macro copy_icon() -%}
@@ -84,42 +84,48 @@
             {% endfor %}
           </p>
           {% endif %}
-          <p><strong>Способ оплаты:</strong> {{ order.payment_method_label }}</p>
+          <div class="admin-customer-row-payment">
+            <p><strong>Способ оплаты:</strong> {{ order.payment_method_label }}</p>
+          </div>
           <p class="admin-order-pickup"><strong>{{ order.pickup_name }}</strong><span>{{ order.pickup_address }}</span></p>
           {% if order.confirmed_at %}<p class="admin-order-confirmed"><strong>Подтверждён:</strong> {{ order.confirmed_at|format_date }}<br>{{ order.confirmed_pickup_name }}<br>{{ order.confirmed_pickup_address }}</p>{% endif %}
         </section>
         <section class="admin-order-management">
-          <section class="admin-order-link">
+          <div class="admin-order-link">
             <div class="admin-order-link-row">
               <h3>Ссылка покупателя</h3>
               {% if not order.delivery_pending %}
               <input id="order-link-{{ order.id }}" type="text" readonly value="{{ order.link_url }}" onclick="this.select()" aria-label="Ссылка покупателя">
               <button type="button" class="admin-copy-button admin-copy-icon-button" data-copy-target="order-link-{{ order.id }}" aria-label="Скопировать ссылку" title="Скопировать ссылку">{{ copy_icon() }}</button>
-              <form method="post" action="{{ url_for('admin.mark_order_link_sent', order_id=order.id) }}" class="order-link-form">
-                {{ admin_csrf_field() }}
-                <input type="hidden" name="action" value="mark_sent">
-                <button type="submit">Отправлена вручную</button>
-              </form>
               {% endif %}
             </div>
             {% if order.delivery_pending %}
             <p class="admin-delivery-note">Ссылка станет доступна после согласования стоимости доставки.</p>
-            {% elif order.link_sent_at %}<p class="admin-delivery-note admin-link-sent">Отправлена: {{ order.link_sent_at|format_date }}</p>{% endif %}
-          </section>
+            {% endif %}
+          </div>
+          <div class="admin-order-link-sent-row">
+            {% if not order.delivery_pending %}
+            <form method="post" action="{{ url_for('admin.mark_order_link_sent', order_id=order.id) }}" class="order-link-form">
+              {{ admin_csrf_field() }}
+              <input type="hidden" name="action" value="mark_sent">
+              <button type="submit">Отправлена вручную</button>
+            </form>
+            {% endif %}
+            {% if order.link_sent_at %}<p class="admin-delivery-note admin-link-sent">Отправлена: {{ order.link_sent_at|format_date }}</p>{% endif %}
+          </div>
           <div class="admin-order-totals">
             {% set delivery_is_free = order.delivery_cost is not none and order.delivery_cost == 0 %}
             {% set delivery_amount = order.delivery_cost if order.delivery_cost is not none and order.delivery_cost > 0 else '' %}
-            <div><strong>Доставка:</strong> <span>{% if order.delivery_cost is none %}согласуется с менеджером{% elif order.delivery_cost == 0 %}Бесплатно{% else %}<strong>{{ '%.2f'|format(order.delivery_cost) }} BYN</strong>{% endif %}</span></div>
             <form id="order-status-form-{{ order.id }}" method="post" action="{{ url_for('admin.update_order_status', order_id=order.id) }}" class="order-status-form admin-delivery-choice" data-delivery-choice>
               {{ admin_csrf_field() }}
-              <label class="admin-delivery-input">Доставка
+              <label class="admin-delivery-input"><strong>Доставка:</strong>
                 <select data-delivery-mode aria-label="Тип доставки">
                   <option value="free" {% if delivery_is_free %}selected{% endif %}>Бесплатно</option>
                   <option value="amount" {% if not delivery_is_free %}selected{% endif %}>Сумма</option>
                 </select>
               </label>
               <input type="number" name="delivery_cost" min="0" step="0.01" value="{% if delivery_is_free %}0{% elif delivery_amount != '' %}{{ '%.2f'|format(delivery_amount) }}{% endif %}" placeholder="сумма, BYN" aria-label="Сумма доставки, BYN" data-delivery-amount data-amount-value="{{ delivery_amount }}" {% if delivery_is_free %}hidden readonly{% endif %}>
-              <button type="submit">Сохранить</button>
+              <span class="admin-delivery-save-status" data-delivery-save-status role="status" aria-live="polite"></span>
             </form>
             <div class="admin-order-grand-total"><strong>Итого:</strong> <strong>{{ '%.2f'|format(order.total) }} BYN</strong></div>
           </div>

@@ -70,6 +70,8 @@
     document.querySelectorAll('[data-delivery-choice]').forEach(choice => {
       const mode = choice.querySelector('[data-delivery-mode]');
       const amount = choice.querySelector('[data-delivery-amount]');
+      const saveStatus = choice.querySelector('[data-delivery-save-status]');
+      const statusSelect = document.querySelector(`select[form="${choice.id}"]`);
       if (!mode || !amount) return;
 
       const sync = () => {
@@ -90,10 +92,107 @@
         }
       };
 
-      mode.addEventListener('change', sync);
+      let saving = false;
+      let queued = false;
+      let queuedReload = false;
+
+      const setSaveStatus = (message, isError = false) => {
+        if (!saveStatus) return;
+        saveStatus.textContent = message;
+        saveStatus.classList.toggle('error', isError);
+      };
+
+      const updateFromResponse = async (response, reload) => {
+        if (!response.ok) throw new Error(`Save failed: ${response.status}`);
+        const responseUrl = new URL(response.url, window.location.href);
+        if (responseUrl.pathname.endsWith('/admin/login')) {
+          throw new Error('Administrator session expired');
+        }
+        if (reload) {
+          window.location.reload();
+          return;
+        }
+
+        // The existing endpoint redirects back to the orders page. Read that
+        // page to refresh totals without interrupting amount editing.
+        const html = await response.text();
+        const updatedDocument = new DOMParser().parseFromString(html, 'text/html');
+        const updatedForm = updatedDocument.getElementById(choice.id);
+        const currentOrder = choice.closest('.admin-order');
+        const updatedOrder = updatedForm ? updatedForm.closest('.admin-order') : null;
+        if (!currentOrder || !updatedOrder) {
+          window.location.reload();
+          return;
+        }
+
+        const currentTotal = currentOrder.querySelector('.admin-order-grand-total');
+        const updatedTotal = updatedOrder.querySelector('.admin-order-grand-total');
+        const currentLink = currentOrder.querySelector('.admin-order-link-row input[type="text"]');
+        const updatedLink = updatedOrder.querySelector('.admin-order-link-row input[type="text"]');
+        if (!currentTotal || !updatedTotal || Boolean(currentLink) !== Boolean(updatedLink)) {
+          window.location.reload();
+          return;
+        }
+
+        currentTotal.innerHTML = updatedTotal.innerHTML;
+        const currentSidebar = document.querySelector('.admin-orders-sidebar');
+        const updatedSidebar = updatedDocument.querySelector('.admin-orders-sidebar');
+        if (currentSidebar && updatedSidebar) currentSidebar.innerHTML = updatedSidebar.innerHTML;
+        setSaveStatus('Сохранено');
+      };
+
+      const send = async reload => {
+        const data = new FormData(choice);
+        // The status select lives in the card header and is associated with
+        // this form through its form attribute. Set it explicitly for fetch.
+        if (statusSelect) data.set('status', statusSelect.value);
+        setSaveStatus('Сохраняем…');
+        const response = await fetch(choice.action, {
+          method: 'POST',
+          body: data,
+          credentials: 'same-origin',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        await updateFromResponse(response, reload);
+      };
+
+      const save = (reload = false) => {
+        queuedReload = queuedReload || reload;
+        if (saving) {
+          queued = true;
+          return;
+        }
+        saving = true;
+        const run = async () => {
+          do {
+            queued = false;
+            const shouldReload = queuedReload;
+            queuedReload = false;
+            await send(shouldReload);
+            if (shouldReload) return;
+          } while (queued);
+        };
+        run().catch(() => {
+          queuedReload = false;
+          setSaveStatus('Не сохранено. Попробуйте ещё раз.', true);
+        }).finally(() => {
+          saving = false;
+        });
+      };
+
+      mode.addEventListener('change', () => {
+        sync();
+        save();
+      });
       amount.addEventListener('input', () => {
         if (!amount.hidden) amount.dataset.amountValue = amount.value;
       });
+      amount.addEventListener('change', () => save());
+      choice.addEventListener('submit', event => {
+        event.preventDefault();
+        save(true);
+      });
+      if (statusSelect) statusSelect.addEventListener('change', () => save(true));
       sync();
     });
   }

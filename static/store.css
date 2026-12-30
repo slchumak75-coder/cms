@@ -309,7 +309,15 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
   font-feature-settings: "tnum" 1, "lnum" 1;
   text-align: center;
 }
-.admin-order-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(260px, .65fr); gap: 18px; margin: 16px 0; }
+.admin-order-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, .65fr);
+  grid-auto-rows: minmax(28px, auto);
+  align-items: center;
+  column-gap: 18px;
+  row-gap: 4px;
+  margin: 16px 0;
+}
 .admin-order-grid section { min-width: 0; }
 .admin-order-grid h3 { font-size: 15px; }
 .admin-order-grid p { margin: 0; line-height: 1.35; }
@@ -340,7 +348,7 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
   border-top: 0;
 }
 .admin-order-management .admin-order-link-row { width: 100%; }
-.admin-order-management .admin-order-totals { display: block; width: 100%; margin-top: 10px; }
+.admin-order-management .admin-order-totals { display: contents; }
 .admin-delivery-choice { flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .admin-delivery-choice .admin-delivery-input { flex: 0 1 auto; gap: 4px; }
 .admin-contact-channels {
@@ -355,19 +363,39 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
 .admin-contact-channels > strong { flex: 0 0 auto; }
 .admin-contact-channels .admin-contact-channel { flex-wrap: nowrap; }
 .admin-contact-channel + .admin-contact-channel::before { content: " · "; }
-/* Give every customer detail row the same height and center its content. */
-.admin-order-grid .admin-order-customer {
-  display: grid;
-  grid-auto-rows: minmax(28px, auto);
-  align-items: center;
-  row-gap: 4px;
-}
+/* Pair customer details and management controls in shared grid rows. */
+.admin-order-grid .admin-order-customer { display: contents; }
+.admin-order-grid .admin-order-management { display: contents; }
 .admin-order-grid .admin-order-customer > p { margin: 0; }
 .admin-order-grid .admin-order-customer > p:not(.admin-order-confirmed) {
   display: flex;
   align-items: center;
 }
 .admin-order-grid .admin-order-customer > .admin-order-pickup { align-items: center; }
+.admin-customer-row-payment { display: flex; align-items: center; min-width: 0; }
+.admin-customer-row-payment p { margin: 0; }
+.admin-order-grid .admin-customer-primary-row { grid-area: 1 / 1; }
+.admin-order-grid .admin-contact-channels { grid-area: 2 / 1; }
+.admin-order-grid .admin-customer-row-payment { grid-area: 3 / 1; }
+.admin-order-grid .admin-order-pickup { grid-area: 4 / 1; }
+.admin-order-grid .admin-order-confirmed { grid-area: 5 / 1; }
+.admin-order-grid .admin-order-management > .admin-order-link { grid-area: 1 / 2; }
+.admin-order-grid .admin-order-link-sent-row {
+  grid-area: 2 / 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.admin-order-grid .admin-order-management .admin-order-totals { display: contents; }
+.admin-order-grid .admin-order-management .admin-order-totals > .admin-delivery-choice { grid-area: 3 / 2; }
+.admin-order-grid .admin-order-management .admin-order-totals > .admin-order-grand-total { grid-area: 4 / 2; }
+.admin-order-grid .admin-delivery-choice { flex-wrap: nowrap; gap: 6px; margin: 0; }
+.admin-order-grid .admin-delivery-input > strong { color: var(--store-ink); font-size: 12px; }
+.admin-delivery-save-status { color: var(--store-muted); font-size: 11px; white-space: nowrap; }
+.admin-delivery-save-status:empty { display: none; }
+.admin-delivery-save-status.error { color: var(--store-accent-dark); }
 .admin-order-comment { margin: 6px 0; padding: 7px 9px; border-radius: 7px; background: var(--store-paper); }
 .admin-order > h3 { margin: 8px 0 4px; font-size: 15px; }
 .admin-order-items { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; line-height: 1.35; }
@@ -726,11 +754,24 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
 .order-link-form { display: inline-flex; flex: 0 0 auto; margin: 0; }
 .order-link-form button, .admin-copy-button { padding: 5px 8px; font-size: 12px; }
 .admin-order-link > .admin-delivery-note { flex: 1 1 100%; margin: 0; }
-.admin-order-link > .admin-link-sent { flex: 0 1 auto; margin: 0; white-space: nowrap; }
+.admin-order-link > .admin-link-sent,
+.admin-order-link-sent-row > .admin-link-sent { flex: 0 1 auto; margin: 0; white-space: nowrap; }
 .admin-login-main { max-width: 560px; }
 .admin-login-card { padding: 25px; }
 @media (max-width: 700px) {
   .admin-order-link-row { align-items: flex-start; flex-wrap: wrap; }
   .admin-order-link-row input[type="text"] { flex-basis: 140px; width: 140px; max-width: 140px; }
-  .admin-order-link > .admin-link-sent { white-space: normal; }
+  .admin-order-link > .admin-link-sent,
+  .admin-order-link-sent-row > .admin-link-sent { white-space: normal; }
+  .admin-order-grid { grid-template-columns: minmax(0, 1fr); }
+  .admin-order-grid .admin-customer-primary-row { grid-area: 1 / 1; }
+  .admin-order-grid .admin-order-management > .admin-order-link { grid-area: 2 / 1; }
+  .admin-order-grid .admin-contact-channels { grid-area: 3 / 1; }
+  .admin-order-grid .admin-order-link-sent-row { grid-area: 4 / 1; }
+  .admin-order-grid .admin-customer-row-payment { grid-area: 5 / 1; }
+  .admin-order-grid .admin-order-management .admin-order-totals > .admin-delivery-choice { grid-area: 6 / 1; }
+  .admin-order-grid .admin-order-pickup { grid-area: 7 / 1; }
+  .admin-order-grid .admin-order-management .admin-order-totals > .admin-order-grand-total { grid-area: 8 / 1; }
+  .admin-order-grid .admin-order-confirmed { grid-area: 9 / 1; }
+  .admin-order-grid .admin-delivery-choice { flex-wrap: wrap; }
 }

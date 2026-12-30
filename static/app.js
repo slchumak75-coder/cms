@@ -12,6 +12,7 @@
     filters: { search: '', category: '', subcategory: '', supplier: '', brand: '', stock: '', sort: 'updated_at_desc' },
     importFile: null,
     lastImport: null,
+    publication: null,
     currentProduct: null,
     siteContent: null,
     siteFields: [],
@@ -197,6 +198,11 @@
     return state.dashboard;
   }
 
+  async function refreshPublication() {
+    state.publication = await api('/api/publication');
+    return state.publication;
+  }
+
   async function loadFacets() {
     state.facets = await api('/api/facets');
     return state.facets;
@@ -319,6 +325,7 @@
     ].map(([value, label]) => `<option value="${value}"${filters.sort === value ? ' selected' : ''}>${esc(label)}</option>`).join('');
     return `
       <div class="page-heading"><div><h2>Все товары</h2><p>Поиск, фильтры и редактирование каталога.</p></div><div class="heading-actions"><button class="button button-secondary" data-action="export-products">${icon('download')} Экспорт</button><button class="button button-primary" data-action="add-product">${icon('plus')} Добавить товар</button></div></div>
+      ${publicationPanelMarkup()}
       <section class="panel">
         <div class="filters">
           <div class="filter-field"><label for="product-search">Поиск</label><div class="search-field">${icon('search')}<input class="input" id="product-search" data-filter="search" type="search" value="${esc(filters.search)}" placeholder="Название, артикул, бренд…"></div></div>
@@ -339,9 +346,13 @@
     loading('Ищем товары…');
     try {
       if (!state.facets.categories.length) await loadFacets();
-      const data = await api(`/api/products?${productQuery()}`);
+      const [data, publication] = await Promise.all([
+        api(`/api/products?${productQuery()}`),
+        api('/api/publication'),
+      ]);
       if (state.view !== view) return;
       state.products = data;
+      state.publication = publication;
       state.page = data.page;
       main.innerHTML = productsTemplate(data);
       if (options.focusSearch) {
@@ -381,11 +392,32 @@
     return `<div class="file-icon">XLSX</div><div class="selected-file-info"><strong>${esc(file.name)}</strong><span>${fmtNumber(file.size / 1024 / 1024)} МБ · готов к импорту</span></div><button class="row-action" data-action="clear-file" title="Убрать файл">${icon('close')}</button>`;
   }
 
+  function publicationPanelMarkup() {
+    const publication = state.publication || {};
+    const siteCount = publication.site_count ?? 0;
+    const cmsCount = publication.cms_count ?? 0;
+    const lastPublished = publication.last_published_at
+      ? `Последняя публикация: ${fmtDate(publication.last_published_at)}`
+      : 'Публикация ещё не выполнялась';
+    return `
+      <section class="panel publication-panel">
+        <div class="panel-header"><div><h3 class="panel-title">Публикация каталога</h3><p class="panel-subtitle">Сначала проверьте товары в CMS, затем перенесите их на сайт.</p></div><span class="publication-count">${fmtNumber(siteCount)} на сайте</span></div>
+        <div class="publication-summary"><span>В CMS: <strong>${fmtNumber(cmsCount)}</strong></span><span>${esc(lastPublished)}</span></div>
+        <div class="import-actions publication-actions">
+          <button type="button" class="button button-secondary" data-action="view-products">${icon('eye')} Проверить товары</button>
+          <button type="button" class="button button-primary" data-action="publish-site">${icon('upload')} Выгрузить на сайт</button>
+          <button type="button" class="button button-danger" data-action="clear-site">${icon('trash')} Очистить сайт</button>
+        </div>
+        <p class="form-hint publication-note">Очистка удаляет только товары с сайта. Каталог CMS, заказы и настройки сайта сохраняются.</p>
+      </section>`;
+  }
+
   function importTemplate() {
     const history = state.imports.map(item => `<tr><td><div class="import-file" title="${esc(item.filename)}">${esc(item.filename)}</div><div class="import-meta">${esc(fmtDate(item.created_at))}</div></td><td>${fmtNumber(item.created_count)}</td><td>${fmtNumber(item.updated_count)}</td><td>${fmtNumber(item.skipped_count)}</td><td><span class="history-status${item.skipped_count ? ' errors' : ''}">${item.skipped_count ? 'с ошибками' : 'готово'}</span></td></tr>`).join('');
-    const result = state.lastImport ? `<div class="selected-file" style="margin-bottom:14px"><div class="file-icon">✓</div><div class="selected-file-info"><strong>Импорт завершён</strong><span>Создано: ${fmtNumber(state.lastImport.created_count)} · обновлено: ${fmtNumber(state.lastImport.updated_count)} · пропущено: ${fmtNumber(state.lastImport.skipped_count)}</span></div></div>` : '';
+    const result = state.lastImport ? `<div class="selected-file" style="margin-bottom:14px"><div class="file-icon">✓</div><div class="selected-file-info"><strong>Файл загружен в CMS</strong><span>Создано: ${fmtNumber(state.lastImport.created_count)} · обновлено: ${fmtNumber(state.lastImport.updated_count)} · пропущено: ${fmtNumber(state.lastImport.skipped_count)}. Проверьте товары и затем выгрузите их на сайт.</span></div></div>` : '';
     return `
       <div class="page-heading"><div><h2>Импорт каталога</h2><p>Загрузите XLSX с колонками «Артикул» и «Наименование».</p></div><button class="button button-secondary" data-action="download-template">${icon('download')} Шаблон CSV</button></div>
+      ${publicationPanelMarkup()}
       <div class="import-grid">
         <section class="panel"><div class="panel-header"><div><h3 class="panel-title">Новый файл</h3><p class="panel-subtitle">Формат .xlsx · максимум 50 МБ · лимит каталога 5 000</p></div></div>${result}<div class="dropzone" id="dropzone" data-action="choose-file"><input id="file-input" type="file" accept=".xlsx" hidden><div class="upload-icon">${icon('upload')}</div><strong>Перетащите файл сюда</strong><p>или нажмите, чтобы выбрать XLSX на компьютере</p><span class="button button-secondary">Выбрать файл</span></div><div class="selected-file" id="selected-file">${selectedFileMarkup()}</div><div class="import-actions"><button class="button button-primary" id="start-import" data-action="start-import" ${state.importFile ? '' : 'disabled'}>${icon('upload')} Загрузить в каталог</button></div></section>
         <section class="panel"><div class="panel-header"><div><h3 class="panel-title">Как это работает</h3><p class="panel-subtitle">Формат поддерживает оба ваших файла</p></div></div><div class="import-rules">
@@ -402,9 +434,13 @@
     const view = state.view;
     loading('Загружаем журнал импортов…');
     try {
-      const data = await api('/api/imports');
+      const [data, publication] = await Promise.all([
+        api('/api/imports'),
+        api('/api/publication'),
+      ]);
       if (state.view !== view) return;
       state.imports = data.imports;
+      state.publication = publication;
       main.innerHTML = importTemplate();
     } catch (error) {
       if (state.view === view) errorState(error);
@@ -437,12 +473,46 @@
       const result = await api('/api/import', { method: 'POST', body });
       state.lastImport = result;
       state.importFile = null;
-      toast(`Импорт завершён: создано ${result.created_count}, обновлено ${result.updated_count}`);
-      await Promise.all([refreshDashboard(), loadFacets()]);
+      toast(`Файл загружен в CMS: создано ${result.created_count}, обновлено ${result.updated_count}. Сайт пока не изменён.`);
+      await Promise.all([refreshDashboard(), loadFacets(), refreshPublication()]);
       if (state.view === 'import') await renderImport();
     } catch (error) {
       toast(error.message, 'error');
       if (button) { button.disabled = false; button.innerHTML = `${icon('upload')} Загрузить в каталог`; }
+    }
+  }
+
+  async function publishSite() {
+    const buttons = document.querySelectorAll('[data-action="publish-site"]');
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      const result = await api('/api/publish', { method: 'POST' });
+      state.publication = result;
+      toast(`Каталог выгружен на сайт: ${result.site_count} товаров`);
+      await Promise.all([refreshDashboard(), refreshPublication()]);
+      if (state.view === 'import') await renderImport();
+      if (state.view === 'products') await renderProducts();
+    } catch (error) {
+      toast(error.message, 'error');
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  }
+
+  async function clearSite() {
+    const confirmed = window.confirm('Удалить все товары с сайта? Товары в CMS, заказы и настройки сайта останутся.');
+    if (!confirmed) return;
+    const buttons = document.querySelectorAll('[data-action="clear-site"]');
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      const result = await api('/api/clear-site', { method: 'POST' });
+      state.publication = result;
+      toast(`С сайта удалено товаров: ${result.cleared_count}. Каталог CMS сохранён.`);
+      await Promise.all([refreshDashboard(), refreshPublication()]);
+      if (state.view === 'import') await renderImport();
+      if (state.view === 'products') await renderProducts();
+    } catch (error) {
+      toast(error.message, 'error');
+      buttons.forEach(button => { button.disabled = false; });
     }
   }
 
@@ -734,6 +804,8 @@
     if (action === 'choose-file') document.getElementById('file-input')?.click();
     if (action === 'clear-file') { state.importFile = null; updateSelectedFile(); }
     if (action === 'start-import') startImport();
+    if (action === 'publish-site') publishSite();
+    if (action === 'clear-site') clearSite();
   }
 
   function bindEvents() {

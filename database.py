@@ -68,6 +68,66 @@ CREATE TABLE IF NOT EXISTS product_images (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Public storefront snapshot.  It intentionally has no foreign key to
+-- products: clearing the site must never delete the CMS catalog or orders.
+-- ids are copied from products so existing storefront URLs remain stable.
+CREATE TABLE IF NOT EXISTS site_products (
+    id INTEGER PRIMARY KEY,
+    sku TEXT NOT NULL,
+    name TEXT NOT NULL,
+    supplier TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    subcategory TEXT NOT NULL DEFAULT '',
+    brand TEXT NOT NULL DEFAULT '',
+    country TEXT NOT NULL DEFAULT '',
+    manufacturer TEXT NOT NULL DEFAULT '',
+    importer TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    short_description TEXT NOT NULL DEFAULT '',
+    characteristics TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    barcode TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL DEFAULT 'шт.',
+    min_quantity INTEGER NOT NULL DEFAULT 1,
+    retail_price REAL,
+    wholesale_price REAL,
+    recommended_price REAL,
+    stock_state TEXT NOT NULL DEFAULT 'unknown',
+    stock_note TEXT NOT NULL DEFAULT '',
+    stock_days INTEGER,
+    is_new INTEGER NOT NULL DEFAULT 0,
+    delivery_time TEXT NOT NULL DEFAULT '',
+    delivery_cost TEXT NOT NULL DEFAULT '',
+    warranty_months INTEGER,
+    length TEXT NOT NULL DEFAULT '',
+    width TEXT NOT NULL DEFAULT '',
+    height TEXT NOT NULL DEFAULT '',
+    weight TEXT NOT NULL DEFAULT '',
+    source_file TEXT NOT NULL DEFAULT '',
+    source_row INTEGER,
+    raw_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    published_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_site_products_category ON site_products(category);
+CREATE INDEX IF NOT EXISTS idx_site_products_subcategory ON site_products(subcategory);
+CREATE INDEX IF NOT EXISTS idx_site_products_supplier ON site_products(supplier);
+CREATE INDEX IF NOT EXISTS idx_site_products_brand ON site_products(brand);
+CREATE INDEX IF NOT EXISTS idx_site_products_stock_state ON site_products(stock_state);
+CREATE INDEX IF NOT EXISTS idx_site_products_updated_at ON site_products(updated_at);
+
+-- Images belong to the published snapshot as well.  Otherwise an XLSX import
+-- could replace a CMS blob immediately while an old site card still points to
+-- the same /api/products/<id>/image URL.
+CREATE TABLE IF NOT EXISTS site_product_images (
+    product_id INTEGER PRIMARY KEY REFERENCES site_products(id) ON DELETE CASCADE,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS imports (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     filename TEXT NOT NULL,
@@ -246,6 +306,9 @@ def init_db() -> None:
     from site_content import DEFAULT_PICKUP_POINTS, ensure_site_content
 
     db = get_db()
+    site_table_existed = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'site_products'"
+    ).fetchone() is not None
     db.executescript(SCHEMA)
     _ensure_order_columns(db)
     _ensure_pickup_columns(db)
@@ -267,6 +330,12 @@ def init_db() -> None:
         ],
     )
     ensure_site_content(db)
+    # Import lazily to keep the base schema module independent of the importer
+    # during module initialization.  The snapshot is made only on the first
+    # creation of site_products, never on a restart after “Очистить сайт”.
+    from catalog_publication import initialize_publication
+
+    initialize_publication(db, snapshot_existing=not site_table_existed)
     db.commit()
 
 

@@ -329,7 +329,7 @@ def _request_price_type() -> str:
         # Do not offer a price type that cannot produce a real price.
         column = PRICE_FIELDS[value]
         has_prices = get_db().execute(
-            f"SELECT 1 FROM products WHERE {column} IS NOT NULL LIMIT 1"
+            f"SELECT 1 FROM site_products WHERE {column} IS NOT NULL LIMIT 1"
         ).fetchone()
         if has_prices is None:
             value = "retail"
@@ -438,7 +438,7 @@ def _cart_items(token: str | None = None, price_type: str | None = None) -> list
         return []
     placeholders = ", ".join("?" for _ in cart)
     product_rows = get_db().execute(
-        f"SELECT * FROM products WHERE id IN ({placeholders})", tuple(cart)
+        f"SELECT * FROM site_products WHERE id IN ({placeholders})", tuple(cart)
     ).fetchall()
     by_id = {row["id"]: row for row in product_rows}
     items: list[dict] = []
@@ -631,7 +631,7 @@ def _delivery_html(product: dict) -> Markup:
 def _catalog_tree() -> list[dict]:
     """Build the header menu from the categories actually present in SQLite."""
     grouped = rows(
-        """SELECT category, subcategory, COUNT(*) AS count FROM products
+        """SELECT category, subcategory, COUNT(*) AS count FROM site_products
            WHERE category <> '' GROUP BY category, subcategory"""
     )
     categories: dict[str, dict] = {}
@@ -886,14 +886,14 @@ def _store_products(args) -> dict:
         order_by = "is_new DESC, created_at DESC, id DESC"
 
     db = get_db()
-    total = db.execute(f"SELECT COUNT(*) FROM products{where}", params).fetchone()[0]
+    total = db.execute(f"SELECT COUNT(*) FROM site_products{where}", params).fetchone()[0]
     page_size_raw = args.get("page_size", "20")
     if page_size_raw not in {"20", "100", "all"}:
         page_size_raw = "20"
 
     if sort == "shuffle":
         product_rows = db.execute(
-            f"SELECT * FROM products{where} ORDER BY {order_by}", params
+            f"SELECT * FROM site_products{where} ORDER BY {order_by}", params
         ).fetchall()
         Random(SHUFFLE_SEED).shuffle(product_rows)
 
@@ -903,7 +903,7 @@ def _store_products(args) -> dict:
         pages = 1
         if sort != "shuffle":
             product_rows = db.execute(
-                f"SELECT * FROM products{where} ORDER BY {order_by}", params
+                f"SELECT * FROM site_products{where} ORDER BY {order_by}", params
             ).fetchall()
     else:
         page_size = int(page_size_raw)
@@ -915,7 +915,7 @@ def _store_products(args) -> dict:
             product_rows = product_rows[start:start + page_size]
         else:
             product_rows = db.execute(
-                f"SELECT * FROM products{where} ORDER BY {order_by} LIMIT ? OFFSET ?",
+                f"SELECT * FROM site_products{where} ORDER BY {order_by} LIMIT ? OFFSET ?",
                 (*params, page_size, (page - 1) * page_size),
             ).fetchall()
 
@@ -934,16 +934,16 @@ def _store_products(args) -> dict:
         for subcategory in category["subcategories"]
     ]
     brand_rows = rows(
-        """SELECT brand AS name, COUNT(*) AS count FROM products
+        """SELECT brand AS name, COUNT(*) AS count FROM site_products
            WHERE brand <> '' GROUP BY brand ORDER BY count DESC, brand COLLATE NOCASE"""
     )
     supplier_rows = rows(
-        """SELECT supplier AS name, COUNT(*) AS count FROM products
+        """SELECT supplier AS name, COUNT(*) AS count FROM site_products
            WHERE supplier <> '' GROUP BY supplier ORDER BY count DESC, supplier COLLATE NOCASE"""
     )
     delivery_rows = rows(
         """SELECT TRIM(COALESCE(delivery_cost, '')) AS name, COUNT(*) AS count
-           FROM products GROUP BY TRIM(COALESCE(delivery_cost, ''))"""
+           FROM site_products GROUP BY TRIM(COALESCE(delivery_cost, ''))"""
     )
     delivery_options = [
         {
@@ -962,7 +962,7 @@ def _store_products(args) -> dict:
     )
     price_type_counts = {
         value: db.execute(
-            f"SELECT COUNT(*) FROM products WHERE {column} IS NOT NULL"
+            f"SELECT COUNT(*) FROM site_products WHERE {column} IS NOT NULL"
         ).fetchone()[0]
         for value, column in PRICE_FIELDS.items()
     }
@@ -1023,7 +1023,7 @@ def index():
 
 @store.get("/product/<int:product_id>")
 def product(product_id: int):
-    row = get_db().execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+    row = get_db().execute("SELECT * FROM site_products WHERE id = ?", (product_id,)).fetchone()
     if row is None:
         abort(404)
     return _store_page(
@@ -1049,8 +1049,32 @@ def add_to_cart(product_id: int):
 
 def _product_by_id(product_id: int):
     return get_db().execute(
-        "SELECT id, stock_state FROM products WHERE id = ?", (product_id,)
+        "SELECT id, stock_state FROM site_products WHERE id = ?", (product_id,)
     ).fetchone()
+
+
+def _order_product_id(item: dict) -> int | None:
+    """Map a public snapshot row back to the CMS row for order history.
+
+    Normally both ids are identical.  The fallback by SKU also keeps orders
+    valid if a published snapshot outlives a CMS deletion or an id mapping was
+    imported from an older database.  order_items stores its own sku/name, so
+    a missing CMS row is safe and does not block checkout.
+    """
+    db = get_db()
+    # ids are copied from products and AUTOINCREMENT prevents their reuse, so
+    # the id remains a reliable mapping even if an administrator edits a SKU
+    # while the older public snapshot is still visible.
+    row = db.execute(
+        "SELECT id FROM products WHERE id = ?", (item.get("id"),)
+    ).fetchone()
+    if row is not None:
+        return row["id"]
+    # Fallback for an older/imported snapshot whose ids were not shared.
+    row = db.execute(
+        "SELECT id FROM products WHERE sku = ?", (item.get("sku"),)
+    ).fetchone()
+    return row["id"] if row is not None else None
 
 
 @store.get("/cart")
@@ -1309,7 +1333,7 @@ def place_order():
                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     (
                         order_id,
-                        item["id"],
+                        _order_product_id(item),
                         item["sku"],
                         item["name"],
                         item["quantity"],

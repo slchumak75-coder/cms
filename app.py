@@ -34,6 +34,13 @@ from importer import (
     normalize_payload,
     product_from_row,
 )
+from catalog_publication import (
+    clear_catalog,
+    mark_staged,
+    publication_status,
+    publish_catalog,
+    sync_product_to_site,
+)
 from storefront import admin as admin_blueprint
 from storefront import orders_api as orders_api_blueprint
 from storefront import store as store_blueprint
@@ -174,12 +181,16 @@ def _product_where(args: Any) -> tuple[str, list[Any]]:
     return where, params
 
 
-def _query_products(args: Any, paginate: bool = True) -> dict[str, Any]:
+def _query_products(
+    args: Any, paginate: bool = True, source: str = "products"
+) -> dict[str, Any]:
+    if source not in {"products", "site_products"}:
+        raise ValueError("Unknown product source")
     where, params = _product_where(args)
     db = get_db()
-    total = db.execute(f"SELECT COUNT(*) FROM products{where}", params).fetchone()[0]
+    total = db.execute(f"SELECT COUNT(*) FROM {source}{where}", params).fetchone()[0]
     order = SORT_OPTIONS.get(args.get("sort", "updated_at_desc"), SORT_OPTIONS["updated_at_desc"])
-    sql = f"SELECT * FROM products{where} ORDER BY {order}"
+    sql = f"SELECT * FROM {source}{where} ORDER BY {order}"
 
     page = 1
     page_size = 25
@@ -311,7 +322,7 @@ def search_suggestions():
     folded = query.casefold()
     result = fetch_rows(
         """
-        SELECT id, name, sku, category FROM products
+        SELECT id, name, sku, category FROM site_products
         WHERE instr(CASEFOLD(COALESCE(name, '')), ?) > 0
            OR instr(CASEFOLD(COALESCE(sku, '')), ?) > 0
         ORDER BY
@@ -334,11 +345,18 @@ def product_detail(product_id: int):
 
 @api.get("/products/<int:product_id>/image")
 def product_image(product_id: int):
-    """Serve an image embedded in a supplier XLSX from the local database."""
-    image = get_db().execute(
-        "SELECT mime_type, data FROM product_images WHERE product_id = ?",
-        (product_id,),
-    ).fetchone()
+    """Serve a CMS image or its separately published storefront snapshot."""
+    db = get_db()
+    if request.args.get("site") == "1":
+        image = db.execute(
+            "SELECT mime_type, data FROM site_product_images WHERE product_id = ?",
+            (product_id,),
+        ).fetchone()
+    else:
+        image = db.execute(
+            "SELECT mime_type, data FROM product_images WHERE product_id = ?",
+            (product_id,),
+        ).fetchone()
     if image is None:
         return _error("Изображение не найдено", 404)
     response = Response(image["data"], mimetype=image["mime_type"])
@@ -375,6 +393,9 @@ def create_product():
         cursor = db.execute(
             f"INSERT INTO products ({', '.join(PRODUCT_FIELDS)}) VALUES ({placeholders})", values
         )
+        # Direct product forms retain their original immediate behavior in
+        # auto mode.  XLSX imports never call this helper and remain staged.
+        sync_product_to_site(cursor.lastrowid, commit=False)
         db.commit()
     except Exception as error:
         db.rollback()
@@ -411,6 +432,7 @@ def update_product(product_id: int):
             f"UPDATE products SET {assignments}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             (*[merged.get(field) for field in PRODUCT_FIELDS], product_id),
         )
+        sync_product_to_site(product_id, commit=False)
         db.commit()
     except Exception as error:
         db.rollback()
@@ -422,6 +444,11 @@ def update_product(product_id: int):
 def delete_product(product_id: int):
     db = get_db()
     cursor = db.execute("DELETE FROM products WHERE id = ?", (product_id,))
+    if cursor.rowcount:
+        # In legacy auto mode deletion is immediate too.  Once review mode is
+        # active the public snapshot is changed only by the explicit publish
+        # button, while the CMS row has already been removed as requested.
+        sync_product_to_site(product_id, commit=False)
     db.commit()
     if cursor.rowcount == 0:
         return _error("Товар не найден", 404)
@@ -462,12 +489,42 @@ def import_file():
     except Exception as error:  # keep the API JSON-shaped for malformed files
         current_app.logger.exception("XLSX import failed")
         return _error(f"Не удалось прочитать XLSX: {error}", 400)
+    # The workbook has now been saved only in the CMS.  The public snapshot is
+    # intentionally left untouched until the separate publish action.
+    mark_staged()
     return jsonify(result), 201
+
+
+@api.get("/publication")
+@api.get("/site/publication")
+def publication():
+    return jsonify(publication_status())
+
+
+@api.post("/publish")
+@api.post("/site/publish")
+def publish_site():
+    try:
+        return jsonify(publish_catalog())
+    except Exception as error:
+        current_app.logger.exception("Catalog publication failed")
+        return _error(f"Не удалось выгрузить каталог на сайт: {error}", 500)
+
+
+@api.post("/clear-site")
+@api.post("/site/clear")
+def clear_site():
+    try:
+        return jsonify(clear_catalog())
+    except Exception as error:
+        current_app.logger.exception("Site catalog clearing failed")
+        return _error(f"Не удалось очистить товары на сайте: {error}", 500)
 
 
 @api.get("/export")
 def export_products():
-    result = _query_products(request.args, paginate=False)
+    source = "site_products" if request.args.get("published") == "1" else "products"
+    result = _query_products(request.args, paginate=False, source=source)
     format_name = request.args.get("format", "csv").lower()
     if format_name == "json":
         return Response(
@@ -578,6 +635,22 @@ def create_app(test_config: dict[str, Any] | None = None):
             and request.endpoint in public_api_endpoints
             and request.method in {"GET", "HEAD", "OPTIONS", "TRACE"}
         )
+        if is_public_catalog_read and request.endpoint in {
+            "api.products",
+            "api.product_detail",
+            "api.product_image",
+        }:
+            # Before the first import the original prototype exposed its CMS
+            # reads publicly.  Once review mode starts, those endpoints contain
+            # unpublished CMS data and must require the administrator.  The
+            # explicit site=1 image URL is the exception: it serves only the
+            # published snapshot, never a CMS draft.
+            is_published_image = (
+                request.endpoint == "api.product_image"
+                and request.args.get("site") == "1"
+            )
+            if not is_published_image:
+                is_public_catalog_read = publication_status()["mode"] == "auto"
         is_admin_request = (
             request.blueprint in {"admin", "orders_api", "site_api"}
             or request.endpoint == "index"

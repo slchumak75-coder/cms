@@ -279,6 +279,13 @@ svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width:
 .selected-file-info span { color: var(--muted); font-size: 10px; }
 .import-actions { display: flex; align-items: center; gap: 10px; margin-top: 15px; }
 .import-actions .button { flex: 1; }
+.publication-panel { margin-bottom: 18px; }
+.publication-count { flex: 0 0 auto; padding: 7px 10px; border-radius: 8px; color: var(--green); background: var(--green-soft); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.publication-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
+.publication-summary strong { color: var(--ink); }
+.publication-actions { flex-wrap: wrap; }
+.publication-actions .button { flex: 0 1 auto; }
+.publication-note { margin: 12px 0 0; line-height: 1.5; }
 .import-rules { display: flex; flex-direction: column; gap: 13px; }
 .rule-row { display: flex; gap: 10px; }
 .rule-number { display: grid; place-items: center; flex: 0 0 auto; width: 22px; height: 22px; border-radius: 7px; color: var(--accent); background: var(--accent-soft); font-size: 10px; font-weight: 700; }

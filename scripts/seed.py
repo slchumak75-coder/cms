@@ -19,6 +19,7 @@ if str(SOURCE_ROOT) not in sys.path:
 from cms_paths import RESOURCE_ROOT
 from database import scalar
 from importer import import_workbook
+from catalog_publication import publish_catalog
 
 
 ROOT = RESOURCE_ROOT
@@ -48,6 +49,10 @@ def seed_if_empty(app) -> dict[str, Any]:
                         max_products=app.config["MAX_PRODUCTS"],
                     )
                 )
+        # The bundled initial catalog is the starting public shop.  Later
+        # uploads through /api/import remain reviewable until publish_catalog.
+        if reports:
+            publish_catalog()
         return {
             "imported": len(reports),
             "total": scalar("SELECT COUNT(*) FROM products"),

@@ -29,6 +29,14 @@ $columns[] = 'created_at TEXT DEFAULT CURRENT_TIMESTAMP';
 $columns[] = 'updated_at TEXT DEFAULT CURRENT_TIMESTAMP';
 $pdo->exec('CREATE TABLE products (' . implode(', ', $columns) . ')');
 $pdo->exec(
+    'CREATE TABLE product_images (
+        product_id INTEGER PRIMARY KEY,
+        mime_type TEXT NOT NULL,
+        data BLOB NOT NULL,
+        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )'
+);
+$pdo->exec(
     'CREATE TABLE imports (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         filename TEXT, supplier TEXT, rows_read INTEGER, valid_rows INTEGER,
@@ -38,14 +46,16 @@ $pdo->exec(
 );
 
 $files = [
-    'ООО_ТД_Комплект_(окончательно).xlsx' => [1650, 31],
-    'Ю-Пласт общий загрузочный файл.xlsx' => [328, 0],
+    // filename => [valid_rows, blank_rows, embedded_images]
+    'ООО_ТД_Комплект_(окончательно).xlsx' => [1650, 31, 0],
+    'Ю-Пласт общий загрузочный файл.xlsx' => [328, 0, 328],
 ];
 $reports = [];
-foreach ($files as $filename => [$expectedRows, $expectedBlank]) {
+foreach ($files as $filename => [$expectedRows, $expectedBlank, $expectedImages]) {
     $importer = new XlsxImporter($pdo, 5000);
     $report = $importer->import($root . '/' . $filename, $filename);
-    if ($report['valid_rows'] !== $expectedRows || $report['blank_rows'] !== $expectedBlank || $report['skipped_count'] !== 0) {
+    if ($report['valid_rows'] !== $expectedRows || $report['blank_rows'] !== $expectedBlank || $report['skipped_count'] !== 0
+        || ($report['embedded_images'] ?? null) !== $expectedImages || ($report['images_imported'] ?? null) !== $expectedImages) {
         throw new RuntimeException('Unexpected import report for ' . $filename . ': ' . json_encode($report));
     }
     $reports[$filename] = $report;
@@ -58,6 +68,11 @@ if ($repository->count() !== 1978) {
 $repeat = (new XlsxImporter($pdo, 5000))->import($root . '/ООО_ТД_Комплект_(окончательно).xlsx', 'ООО_ТД_Комплект_(окончательно).xlsx');
 if ($repeat['created_count'] !== 0 || $repeat['updated_count'] !== 1650 || $repository->count() !== 1978) {
     throw new RuntimeException('Repeat import created duplicates or incorrect counts.');
+}
+$repeatYu = (new XlsxImporter($pdo, 5000))->import($root . '/Ю-Пласт общий загрузочный файл.xlsx', 'Ю-Пласт общий загрузочный файл.xlsx');
+if ($repeatYu['created_count'] !== 0 || $repeatYu['updated_count'] !== 328 || $repeatYu['images_imported'] !== 328
+    || (int)$pdo->query('SELECT COUNT(*) FROM product_images')->fetchColumn() !== 328) {
+    throw new RuntimeException('Repeat Yu-Plast import must refresh 328 images without duplicates.');
 }
 $dateStatement = $pdo->prepare('SELECT delivery_time FROM products WHERE sku = ?');
 $dateStatement->execute(['ИДФР298135001-07']);
@@ -84,6 +99,24 @@ $dashboard = $repository->dashboard();
 if ($dashboard['total'] !== 1978) {
     throw new RuntimeException('Dashboard count mismatch.');
 }
+// After embedded-image import only the 6 ТД Комплект rows without any
+// source image URL may still miss an image (Python version reports the same 6).
+if ($dashboard['quality']['missing_image'] !== 6) {
+    throw new RuntimeException('Expected missing_image=6, got ' . $dashboard['quality']['missing_image']);
+}
+$yuStatement = $pdo->prepare('SELECT id, image_url FROM products WHERE sku = ?');
+$yuStatement->execute(['КБ-1-1-1']);
+$yuProduct = $yuStatement->fetch(PDO::FETCH_ASSOC);
+if ($yuProduct === false || $yuProduct['image_url'] !== '/api/products/' . $yuProduct['id'] . '/image') {
+    throw new RuntimeException('Embedded Yu-Plast image_url was not rewritten to the image route.');
+}
+$yuImage = $repository->getProductImage((int)$yuProduct['id']);
+if ($yuImage === null || $yuImage['mime_type'] !== 'image/png' || strncmp((string)$yuImage['data'], "\x89PNG\r\n\x1a\n", 8) !== 0) {
+    throw new RuntimeException('Embedded Yu-Plast image bytes/mime are invalid.');
+}
+if ($repository->getProductImage(999999999) !== null) {
+    throw new RuntimeException('Missing product image must return null.');
+}
 
 echo json_encode([
     'ok' => true,
@@ -96,5 +129,7 @@ echo json_encode([
     'repeat_updated' => $repeat['updated_count'],
     'search_bosch' => $search['total'],
     'excel_date' => $excelDate,
+    'images_imported' => array_sum(array_column($reports, 'images_imported')),
+    'missing_image' => $dashboard['quality']['missing_image'],
     'crud' => 'ok',
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT), "\n";

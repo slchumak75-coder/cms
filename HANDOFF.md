@@ -1010,3 +1010,102 @@ HTTP-проверки `/store/product/1382` и `/static/store.css?v=card-layout-
 - `static/store.css`, `templates/store/base.html`: добавлены компактные стили выбора и поля суммы; версия public assets — `store-ui-70`.
 - `tests/test_admin_order_stats.py`: проверены отсутствие нижнего блока, наличие выбора над «Итого», связь формы со статусом и сохранение позиций/итогов. Полный suite: **69 тестов OK**; Python/JS checks, Node-сценарий переключения и `git diff --check` проходят.
 - Live Preview `website-81ac84e1` (PID **724051**) на `0.0.0.0:5004`: `/admin/orders`, `/store/`, CSS `store-ui-70` и `orders.js?v=orders-3` вернули HTTP 200. Живой HTML всех **11** карточек не содержит нижнего блока, а выбор доставки находится над «Итого»; все select статуса связаны с правильными формами. Backend, API и данные не изменялись: **11 заказов, 12 позиций, 1978 товаров**. Браузерная визуальная проверка не выполнялась. `hoster/` не изменялся.
+
+## 90. Подготовка к OSPanel и проверка CMS предыдущего агента (2026-12-30)
+
+Пользователь сообщил: предыдущий агент сделал CMS и сайт, но сказал, что
+протестировать на OSPanel не может, и попросил другого агента взять его CMS
+и доделать проверку на OSPanel, всё задокументировав для следующих агентов.
+
+Найдено (gh): код предыдущего агента лежит в открытой ветке/PR
+**`arena/71e28938-cms` (PR #1 «Complete storefront and order management»)**,
+в `main` его нет. Ветка влита merge в текущую `arena/f24210b2-cms` без
+изменения PR #1; дальнейшая работа — stacked PR поверх ветки PR #1
+(состояние проверять `gh pr list`, номера в этом разделе не фиксируются).
+
+### Что проверено в песочнице (без OSPanel — его здесь нет)
+
+- Python : `.venv/bin/python -m unittest discover -s tests` — **69 тестов OK**;
+  `py_compile` всех модулей и `node --check` трёх JS-файлов — OK;
+  `scripts/seed.py` — 1 650 + 328, у Ю-Пласта `images_imported=328`;
+  живой сервер (`0.0.0.0:5000`, preview без admin-auth для просмотра):
+  `/api/health`, `/store/`, `/`, `/admin/orders`, `/api/dashboard`,
+  `/store/product/1651`, `/api/products/1651/image` (PNG, 200),
+  `/store/info/contacts` — все HTTP 200.
+- PHP (`hoster/`) на PHP 8.3.33 Wasm (`@php-wasm/node` из npm, расширения
+  pdo_sqlite/pdo_mysql/zip/dom/mbstring): `hoster/tests/smoke.php` — OK
+  (см. ниже про картинки). Отдельно прогнан HTTP-роутинг `index.php` на
+  временной копии с SQLite-стабом Database (копия жила только в `/tmp`):
+  health/dashboard (1 978, категорий 16, брендов 46)/поиск BOSCH/карточка/
+  картинка/404/экспорт — OK. Все PHP-файлы также разобраны `php-parser`.
+- Схема MySQL: `hoster/database/schema.sql` механически переведён в
+  SQLite-DDL и загружен (4 таблицы, FK-каскад `product_images` работает).
+  Это проверка структуры, не замена импорта в настоящий MySQL.
+
+### Исправленный пробел PHP-версии: встроенные картинки Ю-Пласта
+
+До этого PHP-импортёр не читал drawing/media XLSX: у 328 товаров Ю-Пласта
+`image_url` оставался пустым (`missing_image` был бы 334 вместо 6), хотя
+Python-версия картинки импортирует (раздел 11). Портировано в PHP по
+`xlsx_images.py`:
+
+- `hoster/database/schema.sql`: таблица `product_images`
+  (`product_id` PK + FK CASCADE, `mime_type`, `data MEDIUMBLOB`,
+  `updated_at`) — зеркало Python-таблицы; повторный импорт схемы в старую
+  базу только добавляет таблицу.
+- `hoster/src/XlsxImporter.php`: `readEmbeddedImages()` (drawing-якоря
+  колонки «Ссылка на картинку», rels, magic-bytes MIME), прикрепление
+  только при пустой ячейке URL, upsert BLOB (`ON CONFLICT` для SQLite в
+  smoke / `ON DUPLICATE KEY UPDATE` для MySQL), `image_url` переписывается
+  в `/api/products/<id>/image`, статистика `embedded_images`/
+  `images_imported` как в Python.
+- `hoster/src/ProductRepository.php`: `getProductImage()`; удаление товара
+  чистит картинку (best-effort для баз без таблицы).
+- `hoster/public/index.php`: роут `GET /api/products/<id>/image`
+  (`nosniff`, `no-cache`, 404 JSON при отсутствии) — как в `app.py`.
+- `hoster/tests/smoke.php`: создаёт `product_images`, проверяет
+  0/328 картинок по файлам, повторный импорт Ю-Пласта (328 update, без
+  дублей), PNG-сигнатуру товара `КБ-1-1-1`, `missing_image = 6`.
+  Итог smoke после правки: `ok:true, products:1978, images_imported:328,
+  missing_image:6, search_bosch:41, crud:ok`.
+
+### Документация для OSPanel и следующего агента
+
+- `docs/OSPANEL.md` (новый): пошаговая установка именно в OSPanel
+  (домен `cms.local` → docroot `hoster\public`, Apache, PHP 8.2/8.3,
+  phpMyAdmin: база + импорт схемы, `config/database.php` с host `127.0.0.1`,
+  лимиты `upload_max_filesize/post_max_size/max_execution_time/memory_limit`,
+  импорт обоих XLSX), чек-лист из 12 проверок с ожидаемыми числами,
+  таблица неисправностей, раздел безопасности. Там же честно перечислено,
+  что проверено без OSPanel и что только кликом на реальной машине.
+- `AGENTS.md` (новый): карта двух реализаций, жёсткие правила (исходные XLSX
+  не трогать; не коммитить `data/`, `hoster/config/database.php`, базы;
+  правки полей — в обеих реализациях; прогон тестов; дописывать HANDOFF),
+  команды проверок, состояние и следующие задачи.
+- `hoster/README.md` дополнен про OSPanel и картинки; `README.md` —
+  короткая секция OSPanel со ссылкой на `docs/OSPANEL.md`.
+
+### Что НЕ проверено и осталось за реальной машиной пользователя
+
+Настоящий OSPanel (Windows), MySQL-сервер и браузерная multipart-загрузка в
+песочнице недоступны. Обязательно пройти чек-лист в `docs/OSPANEL.md`:
+реальный импорт `schema.sql` в phpMyAdmin, `pdo_mysql` с кредами OSPanel,
+`.htaccess` под Apache OSPanel, загрузка XLSX через браузер
+(`$_FILES`-обёртка в `index.php` в Wasm-тесте не кликалась — импортёр
+вызывался с локальными путями), кириллический поиск под
+`utf8mb4_unicode_ci`, тайминги импорта на Windows. Результат каждого шага —
+галочка/ошибка — записать сюда новым разделом.
+
+### Известные ограничения (без изменений в этой итерации)
+
+- PHP-вариант `hoster/` по-прежнему **без витрины, корзины и заказов** и
+  **без логина**: только локальная машина OSPanel, не публиковать. Порт
+  витрины в PHP или логин в PHP — следующие задачи (приоритет в `AGENTS.md`).
+- `ON DUPLICATE KEY UPDATE ... VALUES()` в MySQL 8.0.20+ даёт deprecation
+  warning (работает и в 5.7, и в 8.x; алиас-синтаксис `AS new` требует 8.0.19+,
+  поэтому оставлен совместимый вариант).
+- Требование PHP поднялось до **8.0+** (`str_starts_with` в новом коде);
+  рекомендуемые 8.2/8.3 из `hoster/README.md` без изменений.
+- Рабочая локальная база предыдущей итерации (`data/cms.db`, 11 заказов из
+  preview-проверок) в Git не попадала и в эту ветку не перенесена: здесь
+  seed только из двух исходных XLSX (1 978 товаров, заказов нет).

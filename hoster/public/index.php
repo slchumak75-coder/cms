@@ -92,6 +92,19 @@ try {
         exit;
     }
 
+    if (preg_match('#^/api/products/(\d+)/image$#', $path, $matches) && $method === 'GET') {
+        // Bytes embedded in a supplier XLSX (see XlsxImporter/schema.sql).
+        $image = $repository->getProductImage((int)$matches[1]);
+        if ($image === null) {
+            throw new CmsException('Изображение не найдено.', 404);
+        }
+        header('Content-Type: ' . $image['mime_type']);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-cache');
+        echo $image['data'];
+        exit;
+    }
+
     if (preg_match('#^/api/products/(\d+)$#', $path, $matches)) {
         $id = (int)$matches[1];
         if ($method === 'GET') {

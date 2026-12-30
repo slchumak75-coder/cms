@@ -40,24 +40,45 @@
 ## Проверки перед коммитом
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -q   # Python: 69 тестов
+# Python (полная версия: сайт, заказы, админка)
+.venv/bin/python -m unittest discover -s tests -q   # 69 тестов, все OK на 2026-12-30
 .venv/bin/python -m py_compile app.py database.py storefront.py site_content.py site_admin.py security.py importer.py xlsx_images.py scripts/seed.py cms_paths.py
 node --check static/app.js && node --check static/store.js && node --check static/orders.js
-php hoster/tests/smoke.php                         # нужен PHP с pdo_sqlite, zip, dom, mbstring
+# Живой сервер (отдельная временная БД, пароль только из окружения):
+CMS_DATABASE=/tmp/cms-live.db CMS_ADMIN_PASSWORD=... PORT=5000 .venv/bin/python app.py &
+CMS_ADMIN_PASSWORD=... python3 tests/live_http_check.py http://127.0.0.1:5000   # 9 проверок, все OK
+
+# PHP / OSPanel-вариант (hoster/)
+php hoster/tests/smoke.php                          # нужен PHP с pdo_sqlite, zip, dom, mbstring
+hoster/tests/mysql/setup-sandbox-mysql.sh &         # песочница: настоящий MySQL 5.7 на 127.0.0.1:3307
+CMS_TEST_DB_PORT=3307 python3 hoster/tests/mysql/schema_check.py     # schema.sql на MySQL, 11 проверок
+node hoster/tests/wasm/run-http-sqlite.mjs          # HTTP-роутинг index.php в PHP-Wasm, 16 проверок
+
 git diff --check
 ```
 
-## Состояние на 2026-12-30
+Где что лежит для тестов PHP без OSPanel: `hoster/tests/wasm/` (PHP 8.3 в
+WebAssembly, нужен `/tmp/phpwasm` с `@php-wasm/node@3.1.73`), `hoster/tests/mysql/`
+(схема на реальном MySQL). Известный баг php-wasm с MySQL и воспроизведение —
+`hoster/tests/wasm/repro-wasm-mysql-ok-packet.mjs`; подробности — `docs/OSPANEL.md`
+и `HANDOFF.md`, раздел 91.
 
-- Ветка `arena/71e28938-cms` (PR #1 «Complete storefront and order
-  management», **открыт, не смержен**) — CMS предыдущего агента, взята за
-  основу текущей работы.
-- Текущая работа: ветка `arena/f24210b2-cms` поверх ветки PR #1 (merge),
-  PR на неё — stacked, базу смотри в `gh pr list`.
-- Подготовлено для OSPanel: PHP-импорт встроенных картинок, smoke-тест
-  расширен, инструкция `docs/OSPANEL.md` с чек-листом для реальной машины.
-  Реальный OSPanel в песочнице недоступен — клик-тест за пользователем.
-- Следующие задачи (по приоритету): 1) пройти чек-лист `docs/OSPANEL.md`
-  на реальной машине и записать результат в HANDOFF; 2) добавить логин в
-  PHP-админку перед любой публикацией; 3) при необходимости портировать
-  витрину/заказы в PHP либо держать Python-версию рядом на Windows.
+## Состояние на 2026-12-30 (раздел 91 HANDOFF)
+
+- Ветка текущей работы: `arena/7a78ca57-cms` (от `main` cbb38f4). В неё влит код
+  предыдущих веток `arena/71e28938-cms` (PR #1, открыт, не смержен) и
+  `arena/f24210b2-cms` (подготовка к OSPanel). Старые ветки не удалять до
+  решения пользователя.
+- Claim предыдущего агента «на OSPanel нельзя протестировать» проверен: OSPanel
+  (Windows GUI с Apache) в песочнице не запустить, но MySQL-сервер, PHP-код и
+  HTTP-роутинг проверяются (см. таблицу в `docs/OSPANEL.md`).
+- Сайт `/store/` (корзина, checkout, заказы, админка заказов) — **только в
+  Python-версии**. PHP-вариант (`hoster/`) витрины не содержит. Это главный
+  незакрытый пункт «доделать сайт для OSPanel».
+- Следующие задачи (по приоритету): 1) пользователь проходит чек-лист
+  `docs/OSPANEL.md` на реальном OSPanel и пишет результат в HANDOFF; 2) решение
+  пользователя: портировать витрину в PHP (большая задача, 1914 строк
+  `storefront.py`) или держать Python-версию рядом с OSPanel; 3) логин в
+  PHP-админку до любой публикации; 4) баг php-wasm с MySQL — либо починить
+  клиентский слой Wasm, либо проверять PHP против MySQL на CI (Ubuntu
+  runner с MySQL 8 service).

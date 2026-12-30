@@ -130,32 +130,58 @@ Document root домена в OSPanel должен указывать **стро
 
 ## Что уже протестировано без OSPanel (песочница, 2026-12-30)
 
-Честный статус: в песочнице агента **нет** Windows/OSPanel/MySQL-сервера,
-поэтому пункты выше остаются за пользователем. Проверено вместо этого:
+Вердикт по claim предыдущего агента «протестировать на OSPanel нельзя»:
+**частично неверен.** OSPanel сам (Windows-приложение с Apache, PHP и MySQL,
+настроенными через GUI) в песочнице не запустить: там нет Windows и нет
+OSPanel. Но всё, что живёт в PHP-коде и в MySQL, проверяется в песочнице:
 
-- **Python-версия полностью**: 69 unit-тестов OK; seed двух XLSX = 1 978
-  товаров и 328 встроенных картинок; живой сервер проверен по HTTP
-  (`/store/`, `/store/product/1651`, `/api/products/1651/image`,
-  `/admin/orders`, `/api/health`, dashboard).
-- **PHP-вариант по коду**: smoke-тест `php hoster/tests/smoke.php` прогнан на
-  PHP 8.3 (Wasm-среда из npm-пакета `@php-wasm/node`): импорт обоих XLSX
-  (1 650/328), повторные импорты без дублей, поиск BOSCH = 41, CRUD,
-  dashboard, **328 встроенных картинок Ю-Пласта**, `missing_image = 6`.
-- **HTTP-роутинг `hoster/`** прогнан в той же Wasm-среде на временной копии
-  с SQLite вместо MySQL (только тестовая копия в `/tmp`, в репозиторий не
-  попала): `/api/health`, dashboard, поиск, карточка, новый роут
-  `/api/products/<id>/image` (отдаёт PNG), 404-ответы, экспорт JSON.
-- **Синтаксис**: все PHP-файлы разобраны парсером; JS проверен `node --check`.
-- **Схема MySQL**: `schema.sql` механически переведён в SQLite-DDL и загружен
-  (таблицы, FK-каскад `product_images`) — это проверка структуры, **не**
-  замена реального импорта в MySQL через phpMyAdmin (шаг 6 выше).
+| Что проверено | Как | Результат |
+|---|---|---|
+| Real MySQL 5.7.29 сервер | npm-пакет `mysql-server-5.7-lin-x64` + заглушка libaio (`hoster/tests/mysql/setup-sandbox-mysql.sh`) | запущен, `schema.sql` выполняется (два раза, идемпотентно) — **11/11** (`hoster/tests/mysql/schema_check.py`) |
+| UTF-8 поиск | `LIKE` на кириллице в `utf8mb4_unicode_ci` | `ДРЕЛЬ`/`дрел` находят одну и ту же строку |
+| FK `product_images` | удаление товара | картинка удаляется каскадно |
+| PHP-приложение по HTTP | PHP 8.3 в Wasm (`@php-wasm/node`), реальные `public/index.php` и `src/*.php`, `.htaccess` эмулирован `PHPRequestHandler` | **16/16** (`hoster/tests/wasm/run-http-sqlite.mjs`): health, dashboard, импорт 1650 + 328 (картинки 328), поиск BOSCH = 41, PNG-картинка, 404, CRUD, CSV с BOM, повторный импорт без дублей |
+| Python-версия (сайт `/store/`, заказы) | `unittest` + живой сервер + сквозной сценарий | **69** unit-тестов; **9/9** live (`tests/live_http_check.py`): каталог → корзина → checkout → заказ → вход в админку → заказ виден |
 
-Не покрыто песочницей и проверяется только на OSPanel: реальное подключение
-`pdo_mysql`, импорт `schema.sql` в MySQL, работа `.htaccess` под Apache
-OSPanel, multipart-загрузка XLSX через браузер (в Wasm-тесте импортёр
-вызывался с локальными путями к файлам; веб-обёртка загрузки в `index.php`
-тонкая, но кликом не проверялась), кириллический `LIKE` под
-`utf8mb4_unicode_ci`, тайминги импорта на Windows.
+**Чего в песочнице нет и что остаётся за пользователем на OSPanel:**
+
+- Apache из OSPanel и реальный `.htaccess` (в песочнице Apache не запускается;
+  эмуляция — `getFileNotFoundAction` в `run-http-sqlite.mjs`);
+- `pdo_mysql` PHP-кода **против MySQL внутри Wasm** — заблокировано багом
+  php-wasm (см. ниже). Все SQL-запросы PHP в MySQL-диалекте поэтому в песочнице
+  не выполнены; SQL того же приложения проверен на SQLite-драйвере (ветки
+  `$driver === 'sqlite'` в импортёре и репозитории совпадают по смыслу);
+- многостраничный браузерный сценарий загрузки XLSX, тайминги на Windows,
+  настоящий php.ini OSPanel (`upload_max_filesize`).
+
+### Известный баг php-wasm (блокирует MySQL-тест PHP в песочнице)
+
+После любого запроса без result set (OK-пакет: `DO`, `SET`, `CREATE`,
+`INSERT`, `UPDATE`, `DELETE`) соединение с MySQL из PHP-Wasm рассинхронизируется:
+следующий запрос падает с «Cannot execute queries while other unbuffered
+queries are active» (mysqli: «Commands out of sync»). `SELECT` работает.
+Воспроизведение: `MYSQL_PORT=3307 node hoster/tests/wasm/repro-wasm-mysql-ok-packet.mjs`.
+Проверено: MySQL 5.7.29; отключение session tracking не помогает. Вероятная
+причина — сетевой слой Emscripten SOCKFS поверх WebSocket-прокси в
+`@php-wasm/node` (функции `recvmsg`/`poll`), но точно не установлено. Исправлять
+в `node_modules` песочницы не стали: это не продуктовый код.
+
+### Как повторить проверки (любой агент)
+
+```bash
+# 1. MySQL 5.7 в песочнице (порт 3307, root без пароля, только для тестов)
+hoster/tests/mysql/setup-sandbox-mysql.sh &
+# 2. Схема и MySQL-проверки
+CMS_TEST_DB_PORT=3307 python3 hoster/tests/mysql/schema_check.py
+# 3. PHP через Wasm (нужен /tmp/phpwasm: npm i @php-wasm/node@3.1.73 @php-wasm/universal)
+node hoster/tests/wasm/run-http-sqlite.mjs
+# 4. Python-версия
+.venv/bin/python -m unittest discover -s tests -q
+CMS_DATABASE=/tmp/cms-live.db CMS_ADMIN_PASSWORD=... PORT=5000 .venv/bin/python app.py &
+CMS_ADMIN_PASSWORD=... python3 tests/live_http_check.py http://127.0.0.1:5000
+```
+
+Подробности и ограничения — `HANDOFF.md`, раздел 91.
 
 ## Если что-то не работает
 

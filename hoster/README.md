@@ -108,6 +108,12 @@ document root **`hoster\public`**, Apache + PHP 8.2/8.3 + MySQL 8.0,
 - Excel-dates преобразуются в ISO: проверено значение `2026-12-23T00:00:00`.
 - Полный цикл импорта, повторного импорта, поиска, CRUD и dashboard проверен на временной SQLite-схеме через PHP WebAssembly: итого 1 978, повторная загрузка не создаёт дубликаты.
 - Повторная проверка 2026-12-30 (PHP 8.3 Wasm, `@php-wasm/node`): smoke-тест расширен встроенными картинками — импортировано **328** PNG Ю-Пласта, `missing_image = 6`; HTTP-роутинг `public/index.php` прогнан на временной SQLite-копии (health/dashboard/поиск/карточка/роут картинки/404/экспорт — OK); `schema.sql` загружен после механического перевода в SQLite-DDL.
+- 2026-12-30 (сессия 91 HANDOFF): **настоящий MySQL 5.7.29** в песочнице
+  (`tests/mysql/setup-sandbox-mysql.sh`): `schema.sql` выполняется, UTF-8 поиск,
+  FK-каскад `product_images` — `tests/mysql/schema_check.py`, 11/11. HTTP-роутинг
+  `public/index.php` — `tests/wasm/run-http-sqlite.mjs`, 16/16 (SQLite-драйвер в
+  временной копии). PHP против MySQL внутри Wasm не работает из-за бага php-wasm
+  (воспроизведение: `tests/wasm/repro-wasm-mysql-ok-packet.mjs`).
 - Реальное подключение к MySQL, `.htaccess` на Hoster.by/OSPanel и браузерная multipart-загрузка здесь не тестировались: нет credentials, Windows/OSPanel и PHP/MySQL server в sandbox. Обязательно сделайте smoke test на тестовой базе перед переносом production данных (для OSPanel — чек-лист в `docs/OSPANEL.md`).
 
 ## Безопасность

@@ -1109,3 +1109,88 @@ Python-версия картинки импортирует (раздел 11). �
 - Рабочая локальная база предыдущей итерации (`data/cms.db`, 11 заказов из
   preview-проверок) в Git не попадала и в эту ветку не перенесена: здесь
   seed только из двух исходных XLSX (1 978 товаров, заказов нет).
+
+## 91. Проверка claim про OSPanel, тесты PHP и MySQL, документация для передачи (2026-12-30)
+
+Ветка: `arena/7a78ca57-cms` (от `main` cbb38f4). Код предыдущих агентов влит из
+`arena/f24210b2-cms` (d520d9d = PR #1 + подготовка к OSPanel). Пользователь
+попросил: доделать CMS и сайт, протестировать на OSPanel, задокументировать для
+следующего агента и **проверить claim** «на OSPanel нельзя».
+
+### Вердикт по claim предыдущего агента
+
+«Протестировать на OSPanel нельзя» — **верно только для самого OSPanel и Windows**
+(GUI-приложение, Apache, Windows-сервисы в песочнице недоступны). **Неверно для
+всего остального**: настоящий MySQL-сервер, PHP-код и HTTP-роутинг в песочнице
+проверяются. Что именно и как — таблица в `docs/OSPANEL.md`.
+
+### Что проверено (результаты этой сессии)
+
+| Проверка | Команда | Результат |
+|---|---|---|
+| MySQL 5.7.29 поднят в песочнице | `hoster/tests/mysql/setup-sandbox-mysql.sh` (npm `mysql-server-5.7-lin-x64` + заглушка libaio) | работает на 127.0.0.1:3307, root без пароля |
+| `schema.sql` на настоящем MySQL | `CMS_TEST_DB_PORT=3307 python3 hoster/tests/mysql/schema_check.py` | 11/11 (идемпотентность, 4 таблицы, utf8mb4_unicode_ci, кириллический LIKE, UNIQUE sku, FK CASCADE) |
+| PHP-приложение по HTTP (Wasm) | `node hoster/tests/wasm/run-http-sqlite.mjs` | 16/16: health, dashboard (1978, missing_image 6), импорт ТД 1650 и Ю-Пласт 328 с 328 картинками, BOSCH = 41, PNG `/api/products/<id>/image`, 404, CRUD, CSV с BOM, повторный импорт без дублей, журнал импортов |
+| `php hoster/tests/smoke.php` в Wasm | `node` + `loadNodeRuntime('8.3', {emscriptenOptions:{processId:1}})` | ok, 1978 товаров, BOSCH 41 |
+| Python-версия: unit-тесты | `.venv/bin/python -m unittest discover -s tests -q` | 69/69 OK |
+| Python-версия: живой сайт | `CMS_DATABASE=/tmp/cms-live.db ... app.py` + `tests/live_http_check.py` | 9/9: каталог, товар, корзина, checkout, заказ, страница успеха, вход в админку, заказ виден в админке |
+| Сайт: витрина по ожиданиям `packaging/smoke_test.py` | curl `/store/`, `/static/store.css`, `/static/store-logo.png`, `/store/info/price-list` | все тексты и ресурсы на месте |
+
+### Найденный баг php-wasm (главный блокер PHP+MySQL в песочнице)
+
+После запроса без result set (OK-пакет: `DO`, `SET`, `CREATE`, `INSERT`, `UPDATE`,
+`DELETE`) соединение PHP-Wasm с MySQL рассинхронизируется, следующий запрос
+падает («Commands out of sync» / «unbuffered queries are active»). `SELECT` работает.
+Воспроизведение: `MYSQL_PORT=3307 node hoster/tests/wasm/repro-wasm-mysql-ok-packet.mjs`.
+Проверено на MySQL 5.7.29, с отключённым session tracking тоже. Причина, по всей
+видимости, в сетевом слое php-wasm (SOCKFS поверх WebSocket-прокси). Поэтому
+импорт, CRUD и заказы PHP **в MySQL** в песочнице не выполнены — только на SQLite-драйвере.
+Не чинили `node_modules`: это внешняя зависимость.
+
+### Что НЕ сделано и почему
+
+- **Настоящий OSPanel** (Windows, Apache, php.ini OSPanel, браузер): в песочнице
+  недоступен. Нужен клик пользователя по чек-листу `docs/OSPANEL.md`.
+- **Сайт в PHP-варианте отсутствует.** Витрина `/store/`, корзина, заказы и
+  админка заказов — только в Python-версии (`storefront.py`, 1914 строк). Портирование в PHP — самостоятельная большая задача.
+  Решение за пользователем (см. ниже).
+- **Build Windows EXE.** Упавшие запуски 28.12.2026 на коммитах 5791f69, fe7b39b,
+  83e4d46, 2cfeb16, 1564f9a завершились `failure` (для 5791f69 подтверждён шаг
+  «Smoke test EXE»; остальные по логам не смотрели). Тот же workflow на
+  коммитах e5ddec7, 74211f1, 5629df3, 0a0ab3a завершился **success** (запуски
+  28.12 17:14–18:12). Текущий HEAD `a1d56e9` имеет запуск **queued** (30.12 17:37) —
+  итог неизвестен. Логи GitHub из песочницы не скачиваются (blob storage вне
+  разрешённых хостов), поэтому причину исходного падения по логам не
+  подтвердить; известно только, что исправления пришли коммитами
+  `e5ddec7 fix: clean up Windows onefile smoke process` и далее.
+
+### Файлы, добавленные в этой сессии
+
+- `hoster/tests/mysql/schema_check.py` — проверка `schema.sql` на реальном MySQL (PyMySQL).
+- `hoster/tests/mysql/setup-sandbox-mysql.sh` и `sandbox-libaio/` — MySQL 5.7 в песочнице.
+- `hoster/tests/wasm/run-http-sqlite.mjs` — HTTP-тест `index.php` в PHP-Wasm (SQLite во временной копии).
+- `hoster/tests/wasm/schema.sqlite.sql` — SQLite-зеркало `schema.sql` (только для теста; держать колонки в синхронности).
+- `hoster/tests/wasm/repro-wasm-mysql-ok-packet.mjs` — репро бага php-wasm.
+- `tests/live_http_check.py` — сквозной сценарий заказа против живого Python-сервера (stdlib).
+- `docs/OSPANEL.md`, `AGENTS.md`, `hoster/README.md`, `HANDOFF.md` — обновлены.
+
+Окружение песочницы (вне репозитория, не в снапшоте): `/tmp/phpwasm` (PHP-Wasm),
+`/tmp/mysql57` (MySQL 5.7), `/tmp/hoster-*-run` (временные копии), `.venv` в репо
+(в `.gitignore`).
+
+### Решения, которые нужны от пользователя
+
+1. Портировать витрину и заказы в PHP (для полного OSPanel-варианта) или оставить
+   витрину в Python и ставить её рядом с OSPanel (порт 5000)?
+2. Нужен ли логин в PHP-админку до любой публикации (сейчас его нет)?
+3. Разрешено ли мне добавить CI-проверку PHP+MySQL (GitHub Actions, Ubuntu runner с
+   MySQL 8 service), чтобы закрыть блокер php-wasm без OSPanel?
+
+### Следующие шаги (для следующего агента)
+
+1. Пройти `docs/OSPANEL.md` (чек-лист) на реальной машине с OSPanel; результат
+   записать новым разделом HANDOFF (шаги, ошибки, скриншоты в текст, без паролей).
+2. По ответам пользователя: витрина в PHP или CI PHP+MySQL.
+3. Проверить `Build Windows EXE` на `a1d56e9`/новом коммите через `gh run list`.
+4. Не удалять ветки `arena/71e28938-cms`, `arena/f24210b2-cms` до решения пользователя;
+   PR #1 не мержить без подтверждения.

@@ -1,0 +1,190 @@
+{% extends "store/base.html" %}
+{% block title %}{{ t('catalog.page_title') }} — {{ t('common.site_name') }}{% endblock %}
+{% block main_class %}store-catalog-main{% endblock %}
+{% block content %}
+<section class="store-hero">
+  <div>
+    <span class="store-eyebrow">{{ t('catalog.hero.eyebrow') }}</span>
+    <h1>{{ t('catalog.hero.title') }}</h1>
+    <p>{{ t('catalog.hero.text') }}</p>
+  </div>
+  <form class="store-search" method="get" action="{{ url_for('store.index', _preserve_price_type=False) }}" data-search-autocomplete data-search-endpoint="{{ url_for('api.search_suggestions') }}" data-product-base="{{ url_for('store.product', product_id=0) }}">
+    {% for key, values in catalog_query.items() %}
+      {% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    {% endfor %}
+    <div class="store-search-field">
+      <input type="search" name="search" value="{{ search }}" placeholder="{{ t('catalog.search.placeholder') }}" aria-label="{{ t('catalog.search.aria') }}" autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="store-search-suggestions">
+      <div class="store-search-suggestions" id="store-search-suggestions" role="listbox" aria-label="{{ t('catalog.search.suggestions_aria') }}" hidden></div>
+    </div>
+    <button type="submit">{{ t('catalog.search.button') }}</button>
+  </form>
+</section>
+
+<div class="store-section-heading">
+  <h2>{% if selected_subcategory %}{{ selected_subcategory }}{% elif selected_category %}{{ selected_category }}{% else %}{{ t('catalog.default_heading') }}{% endif %}</h2>
+</div>
+
+{% if filter_errors %}
+<div class="form-errors catalog-filter-errors" role="alert"><ul>{% for error in filter_errors %}<li>{{ error }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<div class="catalog-layout">
+  <aside class="catalog-sidebar" aria-label="{{ t('catalog.filters.aria') }}">
+    <details class="catalog-category-dropdown">
+      <summary><span>{{ t('catalog.filters.category_dropdown') }}</span><span class="catalog-dropdown-chevron" aria-hidden="true">⌄</span></summary>
+      <div class="catalog-category-dropdown-menu">
+        <a class="catalog-category-all" href="{{ url_for('store.index', _preserve_price_type=False) }}">{{ t('catalog.filters.all_categories') }}</a>
+        {% for category in catalog_menu %}
+        <details class="catalog-category-group">
+          <summary><span>{{ category.name }} <small>{{ category.count }}</small></span><span class="catalog-dropdown-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="catalog-category-subcategories">
+            <a href="{{ url_for('store.index', category=category.name) }}">{{ t('catalog.filters.all_category_products') }}</a>
+            {% for subcategory in category.subcategories %}
+            <a href="{{ url_for('store.index', category=category.name, subcategory=subcategory.name) }}"><span>{{ subcategory.name }}</span><small>{{ subcategory.count }}</small></a>
+            {% endfor %}
+          </div>
+        </details>
+        {% endfor %}
+      </div>
+    </details>
+    <form class="catalog-filter-form" method="get" action="{{ url_for('store.index', _preserve_price_type=False) }}" data-auto-submit>
+      <input type="hidden" name="search" value="{{ search }}">
+      <input type="hidden" name="page_size" value="{{ page_size }}">
+      <input type="hidden" name="page" value="1">
+      <input type="hidden" name="sort" value="{{ sort }}">
+      <div class="catalog-filter-heading">
+        <h2>{{ t('catalog.filters.title_line1') }} {{ t('catalog.filters.title_line2') }}</h2>
+        <a class="catalog-filter-reset" href="{{ url_for('store.index', _preserve_price_type=False) }}" aria-label="{{ t('catalog.filters.reset') }}"><span aria-hidden="true">×</span></a>
+      </div>
+
+      {# Keep active URL values when their visible controls are not in this panel. #}
+      {% if price_type != 'retail' %}<input type="hidden" name="price_type" value="{{ price_type }}">{% endif %}
+      {% if selected_category %}<input type="hidden" name="category" value="{{ selected_category }}">{% endif %}
+      {% if selected_subcategory %}<input type="hidden" name="subcategory" value="{{ selected_subcategory }}">{% endif %}
+      {% if selected_supplier %}<input type="hidden" name="supplier" value="{{ selected_supplier }}">{% endif %}
+
+      <details class="catalog-filter-group" {% if price_min_raw or price_max_raw %}open{% endif %}>
+        <summary>{{ t('catalog.filters.price') }}</summary>
+        <div class="catalog-filter-group-body">
+          <div class="catalog-price-inputs">
+            <label>{{ t('catalog.filters.from') }}<input type="number" name="price_min" value="{{ price_min_raw }}" min="0" step="0.01" placeholder="0"></label>
+            <label>{{ t('catalog.filters.to') }}<input type="number" name="price_max" value="{{ price_max_raw }}" min="0" step="0.01" placeholder="{{ t('catalog.filters.max_placeholder') }}"></label>
+          </div>
+        </div>
+      </details>
+
+      <details class="catalog-filter-group" {% if selected_stock %}open{% endif %}>
+        <summary>{{ t('catalog.filters.availability') }}</summary>
+        <div class="catalog-filter-group-body catalog-stock-options">
+          {% for value, label in stock_options %}
+          <label><input type="checkbox" name="stock" value="{{ value }}" {% if value in selected_stock %}checked{% endif %}><span>{{ label }}</span></label>
+          {% endfor %}
+        </div>
+      </details>
+
+      <details class="catalog-filter-group" {% if selected_brand %}open{% endif %}>
+        <summary>{{ t('catalog.filters.brand') }}</summary>
+        <div class="catalog-filter-group-body catalog-option-list">
+          <label class="catalog-option">
+            <input type="radio" name="brand" value="" {% if not selected_brand %}checked{% endif %}>
+            <span>{{ t('catalog.filters.all_brands') }}</span>
+          </label>
+          {% for brand in brands %}
+          <label class="catalog-option">
+            <input type="radio" name="brand" value="{{ brand.name }}" {% if selected_brand == brand.name %}checked{% endif %}>
+            <span>{{ brand.name }} ({{ brand.count }})</span>
+          </label>
+          {% endfor %}
+        </div>
+      </details>
+
+      <details class="catalog-filter-group" {% if selected_delivery %}open{% endif %}>
+        <summary>{{ t('catalog.filters.delivery') }}</summary>
+        <div class="catalog-filter-group-body catalog-option-list">
+          <label class="catalog-option">
+            <input type="radio" name="delivery" value="" {% if not selected_delivery %}checked{% endif %}>
+            <span>{{ t('catalog.filters.all_delivery') }}</span>
+          </label>
+          {% for option in delivery_options %}
+          <label class="catalog-option">
+            <input type="radio" name="delivery" value="{{ option.value }}" {% if selected_delivery == option.value %}checked{% endif %}>
+            <span>{{ option.name }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </details>
+
+      <details class="catalog-filter-group" {% if is_new %}open{% endif %}>
+        <summary>{{ t('catalog.filters.new_only') }}</summary>
+        <div class="catalog-filter-group-body catalog-new-options">
+          <label><input type="radio" name="is_new" value="1" {% if is_new %}checked{% endif %}><span>{{ t('catalog.filters.new_only') }}</span></label>
+          <label><input type="radio" name="is_new" value="" {% if not is_new %}checked{% endif %}><span>{{ t('catalog.filters.all_products') }}</span></label>
+        </div>
+      </details>
+    </form>
+  </aside>
+
+  <section class="catalog-results" aria-label="{{ t('catalog.results.aria') }}">
+    <div class="catalog-results-meta">
+      <span>{{ t('catalog.results.label') }}</span>
+      <form class="catalog-page-size-form" method="get" action="{{ url_for('store.index', _preserve_price_type=False) }}" data-auto-submit>
+        <input type="hidden" name="cart" value="{{ cart_token }}">
+        <input type="hidden" name="search" value="{{ search }}">
+        <input type="hidden" name="page" value="1">
+        {% for key, values in catalog_query.items() %}
+          {% if key != 'page_size' and key != 'sort' %}
+            {% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+          {% endif %}
+        {% endfor %}
+        <label class="catalog-results-sort">
+          <span>{{ t('catalog.filters.sort') }}</span>
+          <select name="sort">
+            {% for value, label in sort_options %}<option value="{{ value }}" {% if sort == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </label>
+        <label for="catalog-page-size">{{ t('catalog.results.show') }}</label>
+        <select id="catalog-page-size" name="page_size">
+          {% for value, label in page_size_options %}<option value="{{ value }}" {% if page_size == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </form>
+    </div>
+    {% if products %}
+    <div class="product-grid catalog-product-grid">
+      {% for product in products %}
+      <article class="product-card">
+        <a class="product-image" id="product-{{ product.id }}" href="{{ url_for('store.product', product_id=product.id) }}">
+          {% if product.is_new %}<span class="product-new-badge">{{ t('catalog.product.new_badge') }}</span>{% endif %}
+          {% if product.image_url %}<img src="{{ product.image_url }}" alt="{{ product.card_name }}" loading="lazy" referrerpolicy="no-referrer">{% else %}<span>{{ t('common.no_image') }}</span>{% endif %}
+        </a>
+        <div class="product-card-body">
+          {% if product.brand or product.supplier %}<span class="product-meta">{{ product.brand or product.supplier }}</span>{% endif %}
+          <a class="product-name" href="{{ url_for('store.product', product_id=product.id) }}">{{ product.card_name }}</a>
+          <div class="product-price">{% if product.display_price is not none %}{{ '%.2f'|format(product.display_price) }} {{ t('common.currency') }}{% if product.price_fallback %}<small class="product-price-note">{{ t('catalog.product.retail_note') }}</small>{% endif %}{% else %}{{ t('catalog.product.price_request') }}{% endif %}</div>
+          <p class="product-stock{% if product.stock_state == 'out_of_stock' %} product-stock-out{% endif %}">{{ product.stock_note or t('catalog.product.stock_fallback') }}</p>
+          <p class="product-delivery">{{ t('catalog.product.delivery_prefix') }} {{ product.delivery_html }}</p>
+          {% if product.price_available or price_type == 'retail' %}
+          <form method="post" action="{{ url_for('store.add_to_cart', product_id=product.id, _preserve_price_type=False) }}">
+            {{ csrf_field() }}
+            <input type="hidden" name="quantity" value="{% if product.stock_state != 'out_of_stock' %}1{% endif %}" {% if product.stock_state == 'out_of_stock' %}disabled{% endif %}>
+            {% if price_type != 'retail' %}<input type="hidden" name="price_type" value="{{ price_type }}">{% endif %}
+            <button class="store-button{% if product.stock_state == 'out_of_stock' %} store-button-disabled{% endif %}" type="submit" {% if product.stock_state == 'out_of_stock' %}disabled aria-disabled="true"{% endif %}>{{ t('catalog.product.add_to_cart') }}</button>
+          </form>
+          {% else %}<span class="product-price-request">{{ t('catalog.product.price_request_button') }}</span>{% endif %}
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="store-empty"><h2>{{ t('catalog.empty.title') }}</h2><p>{{ t('catalog.empty.text') }}</p><a class="store-button" href="{{ url_for('store.index', _preserve_price_type=False) }}">{{ t('catalog.empty.button') }}</a></div>
+    {% endif %}
+
+    {% if pages > 1 %}
+    <nav class="store-pagination" aria-label="{{ t('catalog.pagination.aria') }}">
+      {% if page > 1 %}<a href="{{ catalog_url(page - 1) }}">{{ t('catalog.pagination.back') }}</a>{% endif %}
+      <span>{{ t('catalog.pagination.page') }} {{ page }} {{ t('catalog.pagination.of') }} {{ pages }}</span>
+      {% if page < pages %}<a href="{{ catalog_url(page + 1) }}">{{ t('catalog.pagination.forward') }}</a>{% endif %}
+    </nav>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,1947 @@
+{
+  "fields": [
+    {
+      "key": "common.site_name",
+      "label": "СТРОЙМАРКЕТ",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.demo_banner",
+      "label": "Локальный прототип для тестирования · текущий сайт не изменён",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.logo_url",
+      "label": "/static/store-logo.png?v=store-ui-24",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.logo_alt",
+      "label": "СТРОЙМАРКЕТ",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.logo_aria",
+      "label": "СТРОЙМАРКЕТ — на главную",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.currency",
+      "label": "BYN",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.unit",
+      "label": "шт.",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.no_image",
+      "label": "Нет фото",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.price_request",
+      "label": "Цена по запросу",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.retail",
+      "label": "розничная",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.retail_price",
+      "label": "розничная цена",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.free",
+      "label": "Бесплатно",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.delivery_pending",
+      "label": "Согласуется с менеджером",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.delivery_pending_short",
+      "label": "Согласуется",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.delivery_manager",
+      "label": "Стоимость доставки уточняйте у менеджера",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "textarea"
+    },
+    {
+      "key": "common.delivery_fallback",
+      "label": "уточняется у менеджера",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "text"
+    },
+    {
+      "key": "common.delivery_multiple",
+      "label": "Несколько сумм доставки требуют согласования",
+      "section": "common",
+      "section_label": "Основное",
+      "type": "textarea"
+    },
+    {
+      "key": "header.contacts",
+      "label": "Контакты",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "text"
+    },
+    {
+      "key": "header.shop_label",
+      "label": "Торговый зал —",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "text"
+    },
+    {
+      "key": "header.map_link",
+      "label": "Открыть в Яндекс Картах ↗",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "text"
+    },
+    {
+      "key": "header.hours_title",
+      "label": "Режим работы",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "text"
+    },
+    {
+      "key": "header.manager_hours",
+      "label": "Интернет-магазин — менеджер: пн–пт 08:30–17:00, сб–вс выходные",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "textarea"
+    },
+    {
+      "key": "header.store_label",
+      "label": "Интернет-магазин",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "text"
+    },
+    {
+      "key": "header.store_schedule",
+      "label": "8.30-17.00 пн-пт",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "text"
+    },
+    {
+      "key": "header.phone_display",
+      "label": "+375(29)1228119",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "text"
+    },
+    {
+      "key": "header.phone_href",
+      "label": "+375291228119",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "text"
+    },
+    {
+      "key": "header.cart",
+      "label": "Корзина",
+      "section": "header",
+      "section_label": "Шапка и контакты",
+      "type": "text"
+    },
+    {
+      "key": "footer.tagline",
+      "label": "Мир и Кореличи · самовывоз после подтверждения заказа",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.about.title",
+      "label": "О магазине",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.about.text",
+      "label": "Наличие товаров и сроки получения уточняются при подтверждении зака…",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.about.link",
+      "label": "Подробнее о магазине",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.stores.title",
+      "label": "Наши магазины",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.stores.store_label",
+      "label": "Магазин в",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.stores.map_link",
+      "label": "Открыть на карте ↗",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.stores.note",
+      "label": "Самовывоз после подтверждения готовности заказа.",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.requisites.title",
+      "label": "Реквизиты",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.subtitle",
+      "label": "Информация о юридическом лице",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.organization_label",
+      "label": "Наименование организации",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.organization",
+      "label": "ООО «МирСтройМаркет»",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.unp_label",
+      "label": "УНП",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.unp",
+      "label": "501819945",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.okpo_label",
+      "label": "ОКПО",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.okpo",
+      "label": "2987680740",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.legal_address_label",
+      "label": "Юридический адрес",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.legal_address",
+      "label": "231444, Гродненская область, Кореличский район, г. п. Мир, ул. Крас…",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.requisites.postal_address_label",
+      "label": "Почтовый адрес",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.postal_address",
+      "label": "231444, Гродненская область, Кореличский район, г. п. Мир, ул. Крас…",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.requisites.iban_label",
+      "label": "IBAN",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.iban",
+      "label": "BY47AKBBB3012199450683420000",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.bank_label",
+      "label": "Банк",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.bank",
+      "label": "ОАО «АСБ Беларусбанк», г. Лида",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.swift_label",
+      "label": "БИК / SWIFT",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.swift",
+      "label": "AKBBBBY2X",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.phone_prefix",
+      "label": "По вопросам и обращениям покупателям:",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.requisites.phone_display",
+      "label": "+375 (29) 122-81-19",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.phone_href",
+      "label": "+375291228119",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.phone_suffix",
+      "label": "(уполномоченный по рассмотрению обращений покупателей).",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.requisites.consumer_prefix",
+      "label": "Защита прав потребителей: отдел экономики Кореличского районного ис…",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.requisites.consumer_phone_display",
+      "label": "8 (01596) 3-74-69",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.consumer_phone_href",
+      "label": "+37515963746",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.requisites.consumer_suffix",
+      "label": ".",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.title",
+      "label": "Контакты",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.manager_label",
+      "label": "Интернет-магазин — менеджер",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.manager_phone_display",
+      "label": "+375 29 122-81-19",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.manager_phone_href",
+      "label": "+375291228119",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.hours_label",
+      "label": "Режим работы",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.hours",
+      "label": "Ежедневно: 08:30–18:30",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.manager_hours_label",
+      "label": "Интернет-магазин — менеджер",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.manager_hours",
+      "label": "Пн–Пт: 08:30–17:00. Сб–Вс: выходные.",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.contacts.stores_hours_label",
+      "label": "Торговые залы — Мир и Кореличи",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.stores_hours",
+      "label": "Ежедневно: 08:30–18:30",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.address_label",
+      "label": "Адрес",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.store_address_label",
+      "label": "Магазин в",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.map_link_prefix",
+      "label": "Магазин в",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.contacts.map_link_suffix",
+      "label": "— Яндекс Карты ↗",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.sales.title",
+      "label": "Условия продажи",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.sales.text",
+      "label": "Цены, наличие и условия получения подтверждаются менеджером.",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.sales.link",
+      "label": "Подробнее",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.customers.title",
+      "label": "Покупателям",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.customers.aria",
+      "label": "Покупателям",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.customers.delivery",
+      "label": "Самовывоз",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.customers.payment",
+      "label": "Оплата",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.customers.returns",
+      "label": "Возврат товара",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.customers.about",
+      "label": "О компании",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.customers.contacts",
+      "label": "Контакты",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.returns.title",
+      "label": "Возврат и обмен",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.returns.text",
+      "label": "Условия возврата и обмена согласовываются с менеджером.",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.returns.link",
+      "label": "Подробнее",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.privacy.title",
+      "label": "Политика обработки персональных данных",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.privacy.text",
+      "label": "Контактные данные заказа хранятся в локальной базе CMS.",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "textarea"
+    },
+    {
+      "key": "footer.privacy.link",
+      "label": "Подробнее",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.bottom.copyright",
+      "label": "© 2026 ·",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.bottom.orders",
+      "label": "Заказы CMS",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.bottom.admin",
+      "label": "Админ-панель CMS",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "footer.bottom.aria",
+      "label": "Служебные ссылки",
+      "section": "footer",
+      "section_label": "Подвал и юридические сведения",
+      "type": "text"
+    },
+    {
+      "key": "catalog.page_title",
+      "label": "Каталог",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.hero.eyebrow",
+      "label": "Магазин строительных материалов",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.hero.title",
+      "label": "Строительные материалы и товары для ремонта в Мире и Кореличах",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "catalog.hero.text",
+      "label": "Строительные материалы, инструменты, крепёж и товары для ремонта. В…",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "catalog.search.placeholder",
+      "label": "Название или артикул",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.search.aria",
+      "label": "Поиск товаров",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.search.suggestions_aria",
+      "label": "Подсказки товаров",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.search.button",
+      "label": "Найти",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.default_heading",
+      "label": "Каталог товаров",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.aria",
+      "label": "Фильтры каталога",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.category_dropdown",
+      "label": "Категория товаров",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.all_categories",
+      "label": "Все категории",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.all_category_products",
+      "label": "Все товары категории",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.title_line1",
+      "label": "Фильтры",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.title_line2",
+      "label": "товаров",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.reset",
+      "label": "Сбросить",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.found",
+      "label": "Найдено товаров:",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.auto",
+      "label": "Фильтры применяются автоматически.",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.sort",
+      "label": "Сортировка",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.price",
+      "label": "Цена, BYN",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.from",
+      "label": "От",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.to",
+      "label": "До",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.max_placeholder",
+      "label": "Максимум",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.not_specified",
+      "label": "Не указано",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.availability",
+      "label": "Наличие",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.on_order_note",
+      "label": "Под заказ — наличие уточняется менеджером.",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "catalog.filters.brand",
+      "label": "Бренд",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.all_brands",
+      "label": "Все бренды",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.delivery",
+      "label": "Доставка",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.all_delivery",
+      "label": "Все условия",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.delivery_paid",
+      "label": "Платно",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.delivery_free_from",
+      "label": "Бесплатно от суммы",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.new_only",
+      "label": "Новинки",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.all_products",
+      "label": "Все товары",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.filters.apply",
+      "label": "Применить фильтры",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.results.aria",
+      "label": "Товары",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.results.label",
+      "label": "Товары каталога",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.results.show",
+      "label": "Показывать",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.results.show_button",
+      "label": "Показать",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.page_size.all",
+      "label": "Все",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.price_type.retail",
+      "label": "Розничная",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.price_type.wholesale",
+      "label": "Оптовая",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.price_type.recommended",
+      "label": "Рекомендованная",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.sort.shuffle",
+      "label": "Перемешать",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.sort.newest",
+      "label": "Сначала новые",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.sort.price_asc",
+      "label": "Сначала дешевле",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.sort.price_desc",
+      "label": "Сначала дороже",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.sort.name",
+      "label": "По названию",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.stock.available",
+      "label": "В наличии",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.stock.on_order",
+      "label": "Под заказ",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.stock.out",
+      "label": "Нет в наличии",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.product.retail_note",
+      "label": "розничная",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.product.price_request",
+      "label": "Цена по запросу",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.product.stock_fallback",
+      "label": "Наличие уточняется у менеджера",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "catalog.product.delivery_prefix",
+      "label": "Доставка:",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.product.add_to_cart",
+      "label": "В корзину",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.product.new_badge",
+      "label": "Новинка",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.product.price_request_button",
+      "label": "Уточните цену у менеджера",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "catalog.empty.title",
+      "label": "Товары не найдены",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.empty.text",
+      "label": "Попробуйте изменить запрос или сбросить фильтры.",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "catalog.empty.button",
+      "label": "Показать все товары",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.pagination.aria",
+      "label": "Страницы каталога",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.pagination.back",
+      "label": "← Назад",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.pagination.page",
+      "label": "Страница",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.pagination.of",
+      "label": "из",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.pagination.forward",
+      "label": "Вперёд →",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.how.title",
+      "label": "Как заказать",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.how.step1.title",
+      "label": "Найдите товар",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.how.step1.text",
+      "label": "Используйте поиск, категории и фильтры слева.",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "catalog.how.step2.title",
+      "label": "Добавьте в корзину",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.how.step2.text",
+      "label": "Откройте корзину и проверьте количество выбранных позиций.",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "catalog.how.step3.title",
+      "label": "Оформите заказ",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.how.step3.text",
+      "label": "Укажите контакты и выберите самовывоз в Мире или Кореличах.",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "catalog.how.step4.title",
+      "label": "Дождитесь подтверждения",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "text"
+    },
+    {
+      "key": "catalog.how.step4.text",
+      "label": "Менеджер подтвердит наличие, стоимость и готовность заказа.",
+      "section": "catalog",
+      "section_label": "Главная и каталог",
+      "type": "textarea"
+    },
+    {
+      "key": "cart.page_title",
+      "label": "Корзина",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.breadcrumbs_aria",
+      "label": "Навигация по магазину",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.back",
+      "label": "← Вернуться в магазин",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.title",
+      "label": "Корзина",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.preorder",
+      "label": "Предзаказ",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.items_word",
+      "label": "товара",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.sku_prefix",
+      "label": "Арт.",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.quantity",
+      "label": "Количество",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.update",
+      "label": "Обновить",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.delete",
+      "label": "Удалить",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.summary.items",
+      "label": "Товары:",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.summary.delivery",
+      "label": "Доставка:",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.summary.total",
+      "label": "Итого",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.summary.preorder_total",
+      "label": "Товары без доставки",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.summary.delivery_note_prefix",
+      "label": "Условия доставки из загруженного файла:",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "textarea"
+    },
+    {
+      "key": "cart.summary.preorder_note",
+      "label": "Это предзаказ. Менеджер согласует стоимость доставки и укажет её в…",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "textarea"
+    },
+    {
+      "key": "cart.summary.confirm_note",
+      "label": "Итоговую сумму и наличие менеджер подтвердит после оформления.",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "textarea"
+    },
+    {
+      "key": "cart.summary.order_button",
+      "label": "Оформить заказ",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.summary.preorder_button",
+      "label": "Оформить предзаказ",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.summary.clear",
+      "label": "Очистить корзину",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.empty.title",
+      "label": "Корзина пуста",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "cart.empty.text",
+      "label": "Добавьте товары из каталога.",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "textarea"
+    },
+    {
+      "key": "cart.empty.button",
+      "label": "Перейти в каталог",
+      "section": "cart",
+      "section_label": "Корзина",
+      "type": "text"
+    },
+    {
+      "key": "checkout.preorder_title",
+      "label": "Оформление предзаказа",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.order_title",
+      "label": "Оформление заказа",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.back",
+      "label": "← Вернуться в корзину",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.check_errors",
+      "label": "Проверьте данные:",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.contacts",
+      "label": "Контакты",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.customer_name",
+      "label": "Имя покупателя",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.phone",
+      "label": "Телефон",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.email",
+      "label": "Электронная почта",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.pickup_legend",
+      "label": "Пункт самовывоза",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.comment",
+      "label": "Комментарий к заказу",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.comment_placeholder",
+      "label": "Удобное время или другие пожелания",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "textarea"
+    },
+    {
+      "key": "checkout.payment_legend",
+      "label": "Способ оплаты",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.payment_erip",
+      "label": "ЕРИП",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.payment_store",
+      "label": "В магазине",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.payment_unspecified",
+      "label": "Не указан",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.submit_preorder",
+      "label": "Отправить предзаказ менеджеру",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.submit_order",
+      "label": "Оформить заказ",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.preorder_note",
+      "label": "Предзаказ будет отправлен менеджеру для согласования стоимости дост…",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "textarea"
+    },
+    {
+      "key": "checkout.order_note",
+      "label": "Менеджер подтвердит наличие, стоимость и готовность заказа. Оплата…",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "textarea"
+    },
+    {
+      "key": "checkout.summary_preorder",
+      "label": "Предзаказ",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.summary_order",
+      "label": "Ваш заказ",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.summary.items",
+      "label": "Товары",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.summary.delivery",
+      "label": "Доставка",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.summary.total",
+      "label": "Итого",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.summary.preorder_total",
+      "label": "Товары без доставки",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.summary.delivery_note_prefix",
+      "label": "Условия из файла:",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "checkout.summary.preorder_note",
+      "label": "Стоимость доставки будет согласована менеджером.",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "textarea"
+    },
+    {
+      "key": "channels.email_label",
+      "label": "Email",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.viber_label",
+      "label": "Viber",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.telegram_label",
+      "label": "Telegram",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.sms_label",
+      "label": "SMS",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.legend",
+      "label": "Куда отправить ссылку на заказ",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "textarea"
+    },
+    {
+      "key": "channels.note",
+      "label": "Выберите один или несколько способов. После согласования доставки м…",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "textarea"
+    },
+    {
+      "key": "channels.email",
+      "label": "Email для ссылки",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.viber",
+      "label": "Телефон для Viber",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.telegram",
+      "label": "Telegram",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.sms",
+      "label": "Телефон для SMS",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.email_placeholder",
+      "label": "name@example.com",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.phone_placeholder",
+      "label": "+375 29 123-45-67",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.telegram_placeholder",
+      "label": "Телефон или @nickname",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "text"
+    },
+    {
+      "key": "channels.empty_note",
+      "label": "Пустое поле канала использует основной телефон или email выше. При…",
+      "section": "checkout",
+      "section_label": "Оформление и каналы связи",
+      "type": "textarea"
+    },
+    {
+      "key": "product.breadcrumb",
+      "label": "Каталог",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "text"
+    },
+    {
+      "key": "product.image_zoom",
+      "label": "Увеличить изображение товара",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "text"
+    },
+    {
+      "key": "product.image_close",
+      "label": "Закрыть увеличенное изображение",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "text"
+    },
+    {
+      "key": "product.manager_note",
+      "label": "Срок получения подтвердит менеджер.",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "textarea"
+    },
+    {
+      "key": "product.quantity",
+      "label": "Количество",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "text"
+    },
+    {
+      "key": "product.add",
+      "label": "Добавить в корзину",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "text"
+    },
+    {
+      "key": "product.cart_link",
+      "label": "Перейти в корзину",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "text"
+    },
+    {
+      "key": "product.back_to_catalog",
+      "label": "Вернуться в каталог",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "text"
+    },
+    {
+      "key": "product.price_request_note",
+      "label": "Цена по запросу. Свяжитесь с менеджером перед оформлением.",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "textarea"
+    },
+    {
+      "key": "product.description",
+      "label": "Описание",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "text"
+    },
+    {
+      "key": "product.details_fallback",
+      "label": "Подробности уточняйте у менеджера.",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "textarea"
+    },
+    {
+      "key": "product.characteristics",
+      "label": "Характеристики",
+      "section": "product",
+      "section_label": "Карточка товара",
+      "type": "text"
+    },
+    {
+      "key": "success.preorder_title",
+      "label": "Предзаказ",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.order_title",
+      "label": "Заказ оформлен",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.preorder_sent",
+      "label": "Предзаказ отправлен менеджеру",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "textarea"
+    },
+    {
+      "key": "success.delivery_agreed",
+      "label": "Доставка согласована",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.preorder_number",
+      "label": "Номер предзаказа:",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.manager_will_agree",
+      "label": "Менеджер согласует стоимость доставки. После этого на этой странице…",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "textarea"
+    },
+    {
+      "key": "success.manager_agreed_text",
+      "label": "Менеджер указал стоимость доставки. Проверьте состав, контакты и пу…",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "textarea"
+    },
+    {
+      "key": "success.order_number",
+      "label": "Номер заказа:",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.protected_page",
+      "label": "Это защищённая страница покупателя. Сохраните ссылку, чтобы вернуть…",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "textarea"
+    },
+    {
+      "key": "success.order_composition",
+      "label": "Состав заказа",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.items_label",
+      "label": "Товары:",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.delivery_label",
+      "label": "Доставка:",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.delivery_pending",
+      "label": "согласуется с менеджером",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.delivery_note_prefix",
+      "label": "Условия из загруженного файла:",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.total_label",
+      "label": "Итого",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.preorder_total_label",
+      "label": "Товары без доставки",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.pickup_label",
+      "label": "Пункт выдачи:",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.confirmed_by_buyer",
+      "label": "Подтверждён покупателем:",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.link_manual",
+      "label": "Ссылка будет передана вручную:",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.confirmation_title",
+      "label": "Подтверждение заказа",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.finalize_button",
+      "label": "Оформить заказ и отправить менеджеру",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "textarea"
+    },
+    {
+      "key": "success.receive_title",
+      "label": "Подтверждение получения",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.receive_text_prefix",
+      "label": "Подтвердите заказ и зафиксируйте пункт выдачи:",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "textarea"
+    },
+    {
+      "key": "success.confirm_button",
+      "label": "Подтвердить заказ",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "success.already_confirmed",
+      "label": "Заказ подтверждён. Повторная отправка не требуется; время и адрес п…",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "textarea"
+    },
+    {
+      "key": "success.manager_ready_note",
+      "label": "Менеджер подтвердит наличие и готовность заказа. Перед поездкой уто…",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "textarea"
+    },
+    {
+      "key": "success.back_catalog",
+      "label": "Вернуться в каталог",
+      "section": "success",
+      "section_label": "Страница заказа",
+      "type": "text"
+    },
+    {
+      "key": "info.price_export",
+      "label": "Скачать прайс CSV",
+      "section": "info",
+      "section_label": "Информационные страницы",
+      "type": "text"
+    },
+    {
+      "key": "info.map_title",
+      "label": "Яндекс Карта —",
+      "section": "info",
+      "section_label": "Информационные страницы",
+      "type": "text"
+    },
+    {
+      "key": "info.back",
+      "label": "← Вернуться в каталог",
+      "section": "info",
+      "section_label": "Информационные страницы",
+      "type": "text"
+    }
+  ],
+  "sections": {
+    "common": "Основное",
+    "header": "Шапка и контакты",
+    "footer": "Подвал и юридические сведения",
+    "catalog": "Главная и каталог",
+    "cart": "Корзина",
+    "checkout": "Оформление и каналы связи",
+    "product": "Карточка товара",
+    "success": "Страница заказа",
+    "info": "Информационные страницы"
+  }
+}

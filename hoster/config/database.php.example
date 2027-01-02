@@ -1,0 +1,13 @@
+<?php
+// Copy this file to config/database.php on the hosting account.
+// Do not commit the resulting file: it contains database credentials.
+return [
+    // Use mysql on hosting; sqlite is only for local tests.
+    'driver' => getenv('CMS_DB_DRIVER') ?: 'mysql',
+    'path' => getenv('CMS_DB_PATH') ?: dirname(__DIR__) . '/storage/cms.sqlite',
+    'host' => getenv('CMS_DB_HOST') ?: 'localhost',
+    'port' => getenv('CMS_DB_PORT') ?: '3306',
+    'database' => getenv('CMS_DB_NAME') ?: 'cms_catalog',
+    'username' => getenv('CMS_DB_USER') ?: 'cms_user',
+    'password' => getenv('CMS_DB_PASSWORD') ?: 'replace_me',
+];

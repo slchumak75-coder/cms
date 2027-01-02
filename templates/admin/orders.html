@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Заказы — CMS</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='store.css', v='store-ui-73.4') }}">
+  <script src="{{ url_for('static', filename='orders.js', v='orders-5.3') }}" defer></script>
+</head>
+<body class="admin-orders-page">
+  {% macro copy_icon() -%}
+  <svg class="admin-copy-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <rect x="9" y="3" width="12" height="12" rx="2"></rect>
+    <path d="M15 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h4"></path>
+  </svg>
+  {%- endmacro %}
+  <header class="admin-orders-header">
+    <div><span class="store-eyebrow">CMS · Управление</span><h1>Заказы</h1></div>
+    <nav>
+      <a href="{{ url_for('index') }}">← Админ-панель</a>
+      <a href="{{ url_for('store.index') }}">Открыть магазин</a>
+      <form method="post" action="{{ url_for('admin.logout') }}" class="admin-logout-form">{{ admin_csrf_field() }}<button type="submit">Выйти</button></form>
+    </nav>
+  </header>
+  <main class="admin-orders-main">
+    <div class="admin-orders-layout">
+      <aside class="admin-orders-sidebar" aria-label="Статистика по статусам">
+        <section class="admin-stats-panel">
+          {% for status, label in statuses.items() %}
+          <a href="{{ url_for('admin.orders') if selected_status == status else url_for('admin.orders', status=status) }}"
+             class="admin-status-stat admin-status-{{ status }}{% if selected_status == status %} active{% endif %}"
+             title="{{ 'Показать все заказы' if selected_status == status else 'Показать заказы: ' ~ label }}"
+             {% if selected_status == status %}aria-current="true"{% endif %}>
+            <span>{{ label }}</span>
+            <strong>{{ status_stats[status].count }} · {{ '%.2f'|format(status_stats[status].total) }} BYN</strong>
+          </a>
+          {% endfor %}
+        </section>
+      </aside>
+      <section class="admin-orders-list" aria-label="Заказы">
+    {% for order in orders %}
+    <article class="admin-order">
+      <header>
+        <div class="admin-order-header-identity">
+          <h2>{{ order.order_number }}</h2>
+          <select name="status" form="order-status-form-{{ order.id }}" class="admin-header-status" aria-label="Статус заказа">{% for value, label in statuses.items() %}<option value="{{ value }}" {% if order.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        </div>
+        <div class="admin-order-header-meta">
+          <span class="admin-order-date-status">{{ order.created_at|format_date }} · <strong class="admin-order-type">{% if order.order_type == 'preorder' %}Предзаказ{% else %}Заказ{% endif %}</strong></span>
+          <span class="admin-order-elapsed" role="timer" aria-live="off" aria-label="Время с момента создания заказа" data-created-at-ms="{{ order.created_at_ms }}" title="Время с момента создания заказа">
+            <span class="admin-elapsed-label">прошло</span>
+            <strong data-elapsed-value>{{ order.elapsed_display }}</strong>
+          </span>
+        </div>
+      </header>
+      <div class="admin-order-grid">
+        <section class="admin-order-customer">
+          <div class="admin-customer-primary-row">
+            <h3>Покупатель</h3>
+            <p class="admin-customer-primary">
+              <span class="admin-customer-name" title="{{ order.customer_name }}">{{ order.customer_name }}</span>
+              <span class="admin-contact-copy-line">
+                {{ order.customer_phone }}
+                {% if order.customer_phone %}<button type="button" class="admin-copy-button admin-copy-icon-button admin-contact-copy-button" data-copy-value="{{ order.customer_phone }}" aria-label="Скопировать телефон" title="Скопировать телефон">{{ copy_icon() }}</button>{% endif %}
+              </span>
+            </p>
+          </div>
+          {% if order.contact_channels %}
+          <p class="admin-contact-channels">
+            <strong>Каналы ссылки:</strong>
+            {% for channel, label in channel_options %}
+              {% if channel in order.contact_channels %}
+              <span class="admin-contact-channel">
+                {{ label }}
+                {% if channel == 'email' %}
+                  {% set email_contact = order.contact_details.get('email') or order.customer_email %}
+                  {% if email_contact %}
+                  <span class="admin-contact-email">{{ email_contact }}</span>
+                  <button type="button" class="admin-copy-button admin-copy-icon-button admin-contact-copy-button" data-copy-value="{{ email_contact }}" aria-label="Скопировать email" title="Скопировать email">{{ copy_icon() }}</button>
+                  {% endif %}
+                {% endif %}
+              </span>
+              {% endif %}
+            {% endfor %}
+          </p>
+          {% endif %}
+          <div class="admin-customer-row-payment">
+            <p><strong>Способ оплаты:</strong> {{ order.payment_method_label }}</p>
+          </div>
+          <p class="admin-order-pickup"><strong>{{ order.pickup_name }}</strong><span>{{ order.pickup_address }}</span></p>
+          {% if order.confirmed_at %}<p class="admin-order-confirmed"><strong>Подтверждён:</strong> {{ order.confirmed_at|format_date }}<br>{{ order.confirmed_pickup_name }}<br>{{ order.confirmed_pickup_address }}</p>{% endif %}
+        </section>
+        <section class="admin-order-management">
+          <div class="admin-order-link">
+            <div class="admin-order-link-row">
+              <h3>Ссылка покупателя</h3>
+              {% if not order.delivery_pending %}
+              <input id="order-link-{{ order.id }}" type="text" readonly value="{{ order.link_url }}" onclick="this.select()" aria-label="Ссылка покупателя">
+              <button type="button" class="admin-copy-button admin-copy-icon-button" data-copy-target="order-link-{{ order.id }}" aria-label="Скопировать ссылку" title="Скопировать ссылку">{{ copy_icon() }}</button>
+              {% endif %}
+            </div>
+            {% if order.delivery_pending %}
+            <p class="admin-delivery-note">Ссылка станет доступна после согласования стоимости доставки.</p>
+            {% endif %}
+          </div>
+          <div class="admin-order-link-sent-row">
+            {% if not order.delivery_pending %}
+            <form method="post" action="{{ url_for('admin.mark_order_link_sent', order_id=order.id) }}" class="order-link-form">
+              {{ admin_csrf_field() }}
+              <input type="hidden" name="action" value="mark_sent">
+              <button type="submit">Отправлена вручную</button>
+            </form>
+            {% endif %}
+            {% if order.link_sent_at %}<p class="admin-delivery-note admin-link-sent">Отправлена: {{ order.link_sent_at|format_date }}</p>{% endif %}
+          </div>
+          <div class="admin-order-totals">
+            {% set delivery_is_free = order.delivery_cost is not none and order.delivery_cost == 0 %}
+            {% set delivery_amount = order.delivery_cost if order.delivery_cost is not none and order.delivery_cost > 0 else '' %}
+            <form id="order-status-form-{{ order.id }}" method="post" action="{{ url_for('admin.update_order_status', order_id=order.id) }}" class="order-status-form admin-delivery-choice" data-delivery-choice hidden>
+              {{ admin_csrf_field() }}
+              <div class="admin-delivery-input" hidden>
+                <strong>Доставка:</strong>
+                <span class="admin-delivery-control{% if not delivery_is_free %} is-amount{% endif %}">
+                  <select data-delivery-mode aria-label="Тип доставки">
+                    <option value="free" {% if delivery_is_free %}selected{% endif %}>Бесплатно</option>
+                    <option value="amount" {% if not delivery_is_free %}selected{% endif %}>Сумма</option>
+                  </select>
+                  <input type="number" name="delivery_cost" min="0" step="0.01" value="{% if delivery_is_free %}0{% elif delivery_amount != '' %}{{ '%.2f'|format(delivery_amount) }}{% endif %}" placeholder="сумма, BYN" aria-label="Сумма доставки, BYN" data-delivery-amount data-amount-value="{{ delivery_amount }}" {% if delivery_is_free %}hidden readonly{% endif %}>
+                </span>
+              </div>
+              <span class="admin-delivery-save-status" data-delivery-save-status role="status" aria-live="polite"></span>
+            </form>
+            <div class="admin-order-delivery-total" data-order-delivery-total title="Сумма доставки по всем позициям"><strong>Доставка:</strong> {% if order.delivery_cost is none %}согласуется с менеджером{% elif order.delivery_cost == 0 %}<strong>Бесплатно</strong>{% else %}<strong>{{ '%.2f'|format(order.delivery_cost) }} BYN</strong>{% endif %}</div>
+            <div class="admin-order-grand-total"><strong>Итого:</strong> <strong>{{ '%.2f'|format(order.total) }} BYN</strong></div>
+          </div>
+        </section>
+      </div>
+      {% if order.comment %}<p class="admin-order-comment"><strong>Комментарий:</strong> {{ order.comment }}</p>{% endif %}
+      <ul class="admin-order-items">
+        {% for item in order['items'] %}
+        <li class="admin-order-item">
+          {% if item.image_url %}
+          <a class="admin-order-item-image admin-order-item-image-zoom" href="{{ item.image_url }}" target="_blank" rel="noopener" data-admin-order-image-zoom aria-label="Увеличить изображение {{ item.name }}" title="Увеличить изображение">
+            <img src="{{ item.image_url }}" alt="{{ item.name }}" loading="lazy" referrerpolicy="no-referrer">
+          </a>
+          {% else %}
+          <span class="admin-order-item-image admin-order-item-image-empty" aria-label="Изображение отсутствует">Нет фото</span>
+          {% endif %}
+          {% if item.sku %}
+          <div class="admin-order-item-identity">
+            <div class="admin-order-item-sku-line">
+              <span class="admin-order-item-sku">{{ item.sku }}</span>
+              <button type="button" class="admin-copy-button admin-copy-icon-button" data-copy-value="{{ item.sku }}" aria-label="Скопировать артикул {{ item.sku }}" title="Скопировать артикул">{{ copy_icon() }}</button>
+            </div>
+            <span class="admin-order-item-importer">Импортёр: {{ item.importer or 'не указан' }}</span>
+          </div>
+          {% endif %}
+          <span class="admin-order-item-name">{{ item.name }}</span>
+          <div class="admin-order-item-calc">
+            <span class="admin-order-item-calc-line">· {{ item.quantity }} × {{ '%.2f'|format(item.unit_price) }} BYN = <strong class="admin-order-item-total">{{ '%.2f'|format(item.line_total) }} BYN</strong></span>
+            {% set item_delivery_free = item.delivery_amount is not none and item.delivery_amount == 0 %}
+            {% set item_delivery_amount = item.delivery_amount if item.delivery_amount is not none and item.delivery_amount > 0 else '' %}
+            {% if item_delivery_free %}
+            <span class="admin-order-item-delivery-cost admin-item-delivery-free">Доставка: <strong>Бесплатно</strong></span>
+            {% else %}
+            <form id="order-item-delivery-form-{{ order.id }}-{{ item.id }}" method="post" action="{{ url_for('admin.update_order_status', order_id=order.id) }}" class="admin-delivery-choice admin-item-delivery-choice" data-delivery-choice>
+              {{ admin_csrf_field() }}
+              <input type="hidden" name="delivery_mode[{{ item.id }}]" value="amount" data-delivery-mode>
+              <span class="admin-item-delivery-label">Доставка:</span>
+              <span class="admin-delivery-control is-amount">
+                <input type="number" name="delivery_cost[{{ item.id }}]" min="0" step="0.01" value="{% if item_delivery_amount != '' %}{{ '%.2f'|format(item_delivery_amount) }}{% endif %}" placeholder="сумма, BYN" aria-label="Сумма доставки для {{ item.name }}, BYN" data-delivery-amount data-amount-value="{{ item_delivery_amount }}">
+              </span>
+              <span class="admin-delivery-save-status" data-delivery-save-status role="status" aria-live="polite"></span>
+            </form>
+            {% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+    </article>
+    {% else %}
+    <div class="store-empty">
+      {% if selected_status %}
+      <h2>Заказов с этим статусом нет</h2>
+      <p><a href="{{ url_for('admin.orders') }}">Показать все заказы</a></p>
+      {% else %}
+      <h2>Заказов пока нет</h2>
+      <p>Оформите заказ через локальную витрину <a href="{{ url_for('store.index') }}">/store/</a>.</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+      </section>
+    </div>
+  </main>
+  <dialog class="product-image-lightbox admin-order-image-lightbox" data-admin-order-image-lightbox aria-label="Увеличенное изображение товара" aria-modal="true">
+    <button type="button" class="product-image-lightbox-close" data-admin-order-image-close aria-label="Закрыть увеличенное изображение" title="Закрыть увеличенное изображение">×</button>
+    <img data-admin-order-image-lightbox-image alt="" referrerpolicy="no-referrer">
+  </dialog>
+  <script>
+  document.querySelectorAll('[data-copy-target], [data-copy-value]').forEach((button) => {
+    const defaultTitle = button.title;
+    let resetTimer = null;
+
+    const legacyCopy = (value, input) => {
+      if (typeof document.execCommand !== 'function') return false;
+      const target = input || document.createElement('textarea');
+      if (!input) {
+        target.value = value;
+        target.setAttribute('readonly', '');
+        target.style.position = 'fixed';
+        target.style.opacity = '0';
+        document.body.appendChild(target);
+      }
+      target.select();
+      let copied = false;
+      try {
+        copied = document.execCommand('copy');
+      } catch (error) {
+        copied = false;
+      } finally {
+        if (!input) target.remove();
+      }
+      return copied;
+    };
+
+    button.addEventListener('click', async () => {
+      const input = button.dataset.copyTarget
+        ? document.getElementById(button.dataset.copyTarget)
+        : null;
+      const value = input ? input.value : (button.dataset.copyValue || '');
+      if (!value) return;
+
+      if (resetTimer !== null) {
+        clearTimeout(resetTimer);
+        resetTimer = null;
+      }
+      button.classList.remove('copied');
+
+      let copied = false;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(value);
+          copied = true;
+        }
+      } catch (error) {
+        // Retry the selection fallback on every click, including repeat copies.
+      }
+      if (!copied) copied = legacyCopy(value, input);
+      button.focus();
+
+      button.classList.toggle('copied', copied);
+      button.title = copied ? 'Скопировано' : 'Не удалось скопировать';
+      resetTimer = setTimeout(() => {
+        button.classList.remove('copied');
+        button.title = defaultTitle;
+        resetTimer = null;
+      }, copied ? 1200 : 1800);
+    });
+  });
+  </script>
+</body>
+</html>

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#16324a">
+  <title>{% block title %}{{ t('common.site_name') }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='store.css', v='store-ui-73.4') }}">
+  <script src="{{ url_for('static', filename='store.js', v='store-ui-70') }}" defer></script>
+</head>
+<body>
+  <div class="store-demo-banner">{{ t('common.demo_banner') }}</div>
+  <header class="store-header">
+    <div class="store-header-inner">
+      <a class="store-logo" href="{{ url_for('store.index') }}" aria-label="{{ t('common.logo_aria') }}">
+        <img class="store-logo-image" src="{{ t('common.logo_url') }}" alt="{{ t('common.logo_alt') }}" width="368" height="55">
+      </a>
+      <div class="store-header-contact">
+        <span>{{ t('header.store_label') }}</span>
+        <small>{{ t('header.store_schedule') }}</small>
+      </div>
+      <a class="store-header-phone" href="tel:{{ t('header.phone_href') }}">{{ t('header.phone_display') }}</a>
+      <details class="store-header-contacts">
+        <summary class="store-contacts-button">{{ t('header.contacts') }} <span class="store-contacts-chevron" aria-hidden="true">⌄</span></summary>
+        <div class="store-header-contacts-menu">
+          <div class="store-header-contact-points">
+            {% for point in footer_points %}
+            <section class="store-header-contact-point">
+              <strong>{{ t('header.shop_label') }} {{ point.name }}</strong>
+              {% if point.phone %}<a href="tel:{{ point.phone_href }}">{{ point.phone }}</a>{% endif %}
+              {% if point.schedule %}
+              <span class="store-header-contact-hours store-header-contact-point-hours">
+                <strong>{{ t('header.hours_title') }}:</strong> {{ point.schedule }}
+              </span>
+              {% endif %}
+              <span>{{ point.address }}</span>
+              {% if point.map_url %}<a class="store-header-map-link" href="{{ point.map_url }}" target="_blank" rel="noopener noreferrer">{{ t('header.map_link') }}</a>{% endif %}
+            </section>
+            {% endfor %}
+          </div>
+          <section class="store-header-contact-point store-header-contact-manager">
+            <strong>{{ t('footer.contacts.manager_label') }}</strong>
+            {% if t('footer.contacts.manager_phone_display') %}
+            <a href="tel:{{ t('footer.contacts.manager_phone_href') }}">{{ t('footer.contacts.manager_phone_display') }}</a>
+            {% endif %}
+            {% if t('footer.contacts.manager_hours') %}
+            <span class="store-header-contact-hours store-header-contact-point-hours">
+              <strong>{{ t('header.hours_title') }}:</strong> {{ t('footer.contacts.manager_hours') }}
+            </span>
+            {% endif %}
+          </section>
+        </div>
+      </details>
+      <a class="store-cart-link" href="{{ url_for('store.cart') }}">{{ t('header.cart') }} <span>{{ cart_count }}</span></a>
+    </div>
+  </header>
+  <main class="store-main {% block main_class %}{% endblock %}">{% block content %}{% endblock %}</main>
+  <footer class="store-footer">
+    <div class="store-footer-inner">
+      <div class="store-footer-brand">
+        <strong>{{ t('common.site_name') }}</strong>
+      </div>
+
+      <div class="store-footer-sections">
+        <details class="store-footer-section">
+          <summary><span>{{ t('footer.about.title') }}</span><span class="store-footer-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="store-footer-section-body">
+            <p>{{ t('footer.about.text') }}</p>
+            <a href="{{ url_for('store.info', page='about') }}">{{ t('footer.about.link') }}</a>
+          </div>
+        </details>
+
+        <details class="store-footer-section">
+          <summary><span>{{ t('footer.stores.title') }}</span><span class="store-footer-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="store-footer-section-body">
+            {% for point in footer_points %}
+            <section class="store-footer-store">
+              <h3>{{ t('footer.stores.store_label') }} {{ point.name }}</h3>
+              <p>{{ point.address }}</p>
+              {% if point.map_url %}<a href="{{ point.map_url }}" target="_blank" rel="noopener noreferrer">{{ t('footer.stores.map_link') }}</a>{% endif %}
+            </section>
+            {% endfor %}
+            <p>{{ t('footer.stores.note') }}</p>
+          </div>
+        </details>
+
+        <details class="store-footer-section">
+          <summary><span>{{ t('footer.requisites.title') }} <small>{{ t('footer.requisites.subtitle') }}</small></span><span class="store-footer-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="store-footer-section-body">
+            <dl class="store-footer-requisites">
+              <div><dt>{{ t('footer.requisites.organization_label') }}</dt><dd>{{ t('footer.requisites.organization') }}</dd></div>
+              <div><dt>{{ t('footer.requisites.unp_label') }}</dt><dd>{{ t('footer.requisites.unp') }}</dd></div>
+              <div><dt>{{ t('footer.requisites.okpo_label') }}</dt><dd>{{ t('footer.requisites.okpo') }}</dd></div>
+              <div><dt>{{ t('footer.requisites.legal_address_label') }}</dt><dd>{{ t('footer.requisites.legal_address') }}</dd></div>
+              <div><dt>{{ t('footer.requisites.postal_address_label') }}</dt><dd>{{ t('footer.requisites.postal_address') }}</dd></div>
+              <div><dt>{{ t('footer.requisites.iban_label') }}</dt><dd>{{ t('footer.requisites.iban') }}</dd></div>
+              <div><dt>{{ t('footer.requisites.bank_label') }}</dt><dd>{{ t('footer.requisites.bank') }}</dd></div>
+              <div><dt>{{ t('footer.requisites.swift_label') }}</dt><dd>{{ t('footer.requisites.swift') }}</dd></div>
+            </dl>
+            <div class="store-footer-legal-notes">
+              <p>{{ t('footer.requisites.phone_prefix') }} <a href="tel:{{ t('footer.requisites.phone_href') }}">{{ t('footer.requisites.phone_display') }}</a> {{ t('footer.requisites.phone_suffix') }}</p>
+              <p>{{ t('footer.requisites.consumer_prefix') }} <a href="tel:{{ t('footer.requisites.consumer_phone_href') }}">{{ t('footer.requisites.consumer_phone_display') }}</a>{{ t('footer.requisites.consumer_suffix') }}</p>
+            </div>
+          </div>
+        </details>
+
+        <details class="store-footer-section">
+          <summary><span>{{ t('footer.contacts.title') }}</span><span class="store-footer-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="store-footer-section-body">
+            <div class="store-footer-contact-list">
+              <div class="store-footer-contact-item">
+                <a href="tel:{{ t('footer.contacts.manager_phone_href') }}">{{ t('footer.contacts.manager_phone_display') }}</a>
+                <small>{{ t('footer.contacts.manager_label') }}</small>
+              </div>
+              {% for point in footer_points %}
+              <div class="store-footer-contact-item">
+                {% if point.phone %}<a href="tel:{{ point.phone_href }}">{{ point.phone }}</a>{% endif %}
+                <small>{{ t('header.shop_label') }} {{ point.name }}</small>
+              </div>
+              {% endfor %}
+            </div>
+            <dl class="store-footer-contact-details">
+              <div><dt>{{ t('footer.contacts.hours_label') }}</dt><dd>{{ t('footer.contacts.hours') }}</dd></div>
+              <div><dt>{{ t('footer.contacts.manager_hours_label') }}</dt><dd>{{ t('footer.contacts.manager_hours') }}</dd></div>
+              <div><dt>{{ t('footer.contacts.stores_hours_label') }}</dt><dd>{{ t('footer.contacts.stores_hours') }}</dd></div>
+              <div><dt>{{ t('footer.contacts.address_label') }}</dt><dd>{% for point in footer_points %}{{ t('footer.contacts.store_address_label') }} {{ point.name }}: {{ point.address }}.{% if not loop.last %} {% endif %}{% endfor %}</dd></div>
+            </dl>
+            <div class="store-footer-map-links">
+              {% for point in footer_points %}{% if point.map_url %}<a href="{{ point.map_url }}" target="_blank" rel="noopener noreferrer">{{ t('footer.contacts.map_link_prefix') }} {{ point.name }} {{ t('footer.contacts.map_link_suffix') }}</a>{% endif %}{% endfor %}
+            </div>
+          </div>
+        </details>
+
+        <details class="store-footer-section">
+          <summary><span>{{ t('footer.sales.title') }}</span><span class="store-footer-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="store-footer-section-body">
+            <p>{{ t('footer.sales.text') }}</p>
+            <a href="{{ url_for('store.info', page='terms') }}">{{ t('footer.sales.link') }}</a>
+          </div>
+        </details>
+
+        <details class="store-footer-section">
+          <summary><span>{{ t('footer.customers.title') }}</span><span class="store-footer-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="store-footer-section-body">
+            <nav class="store-footer-links" aria-label="{{ t('footer.customers.aria') }}">
+              <a href="{{ url_for('store.info', page='delivery') }}">{{ t('footer.customers.delivery') }}</a>
+              <a href="{{ url_for('store.info', page='payment') }}">{{ t('footer.customers.payment') }}</a>
+              <a href="{{ url_for('store.info', page='returns') }}">{{ t('footer.customers.returns') }}</a>
+              <a href="{{ url_for('store.info', page='about') }}">{{ t('footer.customers.about') }}</a>
+              <a href="{{ url_for('store.info', page='contacts') }}">{{ t('footer.customers.contacts') }}</a>
+            </nav>
+          </div>
+        </details>
+
+        <details class="store-footer-section">
+          <summary><span>{{ t('footer.returns.title') }}</span><span class="store-footer-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="store-footer-section-body">
+            <p>{{ t('footer.returns.text') }}</p>
+            <a href="{{ url_for('store.info', page='returns') }}">{{ t('footer.returns.link') }}</a>
+          </div>
+        </details>
+
+        <details class="store-footer-section">
+          <summary><span>{{ t('footer.privacy.title') }}</span><span class="store-footer-chevron" aria-hidden="true">⌄</span></summary>
+          <div class="store-footer-section-body">
+            <p>{{ t('footer.privacy.text') }}</p>
+            <a href="{{ url_for('store.info', page='privacy') }}">{{ t('footer.privacy.link') }}</a>
+          </div>
+        </details>
+
+      </div>
+
+      <div class="store-footer-bottom">
+        <span>{{ t('footer.bottom.copyright') }} {{ t('common.site_name') }}</span>
+        <nav aria-label="{{ t('footer.bottom.aria') }}">
+          <a href="{{ url_for('admin.orders') }}">{{ t('footer.bottom.orders') }}</a>
+          <a href="{{ url_for('index') }}">{{ t('footer.bottom.admin') }}</a>
+        </nav>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

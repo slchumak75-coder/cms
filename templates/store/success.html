@@ -1,0 +1,67 @@
+{% extends "store/base.html" %}
+{% block title %}{% if order.order_type == 'preorder' %}{{ t('success.preorder_title') }}{% else %}{{ t('success.order_title') }}{% endif %} — {{ t('common.site_name') }}{% endblock %}
+{% block content %}
+<section class="order-success {% if order.order_type == 'preorder' %}preorder-success{% endif %}">
+  <span class="success-mark">{% if order.order_type == 'preorder' and order.delivery_cost is none %}…{% elif order.confirmed_at %}✓{% else %}✓{% endif %}</span>
+  {% if order.order_type == 'preorder' %}
+    <h1>{% if order.delivery_cost is none %}{{ t('success.preorder_sent') }}{% else %}{{ t('success.delivery_agreed') }}{% endif %}</h1>
+    <p>{{ t('success.preorder_number') }} <strong>{{ order.order_number }}</strong></p>
+    {% if order.delivery_cost is none %}
+    <p>{{ t('success.manager_will_agree') }}</p>
+    {% else %}
+    <p>{{ t('success.manager_agreed_text') }}</p>
+    {% endif %}
+  {% else %}
+    <h1>{{ t('success.order_title') }}</h1>
+    <p>{{ t('success.order_number') }} <strong>{{ order.order_number }}</strong></p>
+  {% endif %}
+  {% if notice %}<div class="form-note confirmation-note" role="status">{{ notice }}</div>{% endif %}
+  {% if errors %}<div class="form-errors" role="alert"><strong>{{ t('checkout.check_errors') }}</strong><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
+
+  <div class="success-details">
+    <h2>{{ t('success.order_composition') }}</h2>
+    <ul class="success-items">
+      {% for item in items %}<li>{{ item.name }} · {{ item.quantity }} × {{ '%.2f'|format(item.unit_price) }} {{ t('common.currency') }} = <strong>{{ '%.2f'|format(item.line_total) }} {{ t('common.currency') }}</strong><span class="success-item-delivery">Доставка: {% if item.delivery_amount is none %}{{ t('success.delivery_pending') }}{% else %}{{ '%.2f'|format(item.delivery_amount) }} {{ t('common.currency') }}{% if item.delivery_amount == 0 %} (бесплатно){% endif %}{% endif %}</span></li>{% endfor %}
+    </ul>
+    {% if order.order_type == 'preorder' %}<p><strong>{{ t('success.items_label') }}</strong> {{ '%.2f'|format(order.items_total) }} {{ t('common.currency') }}</p>{% endif %}
+    <p><strong>{{ t('success.delivery_label') }}</strong> {% if order.delivery_cost is none %}{{ t('success.delivery_pending') }}{% elif order.delivery_cost == 0 %}{{ t('common.free') }}{% else %}{{ '%.2f'|format(order.delivery_cost) }} {{ t('common.currency') }}{% endif %}</p>
+    {% if order.delivery_note %}<p class="delivery-reference">{{ t('success.delivery_note_prefix') }} {{ order.delivery_note }}</p>{% endif %}
+    <p><strong>{{ t('checkout.payment_legend') }}:</strong> {{ order.payment_method_label }}</p>
+    <p><strong>{% if order.order_type == 'preorder' and order.delivery_cost is none %}{{ t('success.preorder_total_label') }}{% else %}{{ t('success.total_label') }}{% endif %}:</strong> {{ '%.2f'|format(order.total) }} {{ t('common.currency') }}</p>
+    <p><strong>{{ t('success.pickup_label') }}</strong> {% if order.confirmed_at and order.confirmed_pickup_name %}{{ order.confirmed_pickup_name }}{% else %}{{ order.pickup_name }}{% endif %}</p>
+    <p>{% if order.confirmed_at and order.confirmed_pickup_address %}{{ order.confirmed_pickup_address }}{% else %}{{ order.pickup_address }}{% endif %}</p>
+    {% if order.confirmed_at %}<p><strong>{{ t('success.confirmed_by_buyer') }}</strong> {{ order.confirmed_at|format_date }}</p>{% endif %}
+    <p><strong>{{ t('success.link_manual') }}</strong>
+      {% for channel, label in channel_options %}{% if channel in order.contact_channels %}<span class="masked-contact">{{ label }}: {{ order.masked_contacts.get(channel, '') }}</span>{% endif %}{% endfor %}
+    </p>
+  </div>
+
+  {% if order.order_type == 'preorder' and order.delivery_cost is not none and not order.confirmed_at %}
+  <form class="checkout-form preorder-finalize-form" method="post" action="{{ url_for('store.finalize_preorder', order_id=order.id) }}">
+    {{ csrf_field() }}
+    <input type="hidden" name="customer_token" value="{{ order.customer_token }}">
+    <h2>{{ t('success.confirmation_title') }}</h2>
+    <label>{{ t('checkout.customer_name') }} <input type="text" name="customer_name" value="{{ form.get('customer_name', order.customer_name) }}" maxlength="120" required></label>
+    <label>{{ t('checkout.phone') }} <input type="tel" name="customer_phone" value="" maxlength="40" required></label>
+    <label>{{ t('checkout.email') }} <input type="email" name="customer_email" value="" maxlength="255"></label>
+    {% include "store/_contact_channels.html" %}
+    <fieldset class="pickup-fieldset">
+      <legend>{{ t('checkout.pickup_legend') }}</legend>
+      {% for point in points %}
+      <label class="pickup-option">
+        <input type="radio" name="pickup_point" value="{{ point.code }}" {% if form.get('pickup_point', order.pickup_code) == point.code %}checked{% endif %} required>
+        <span><strong>{{ point.name }}</strong><small>{{ point.address }}<br>{{ point.schedule }}</small></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <label>{{ t('checkout.comment') }} <textarea name="comment" rows="4" maxlength="2000">{{ form.get('comment', order.comment) }}</textarea></label>
+    <button class="store-button" type="submit">{{ t('success.finalize_button') }}</button>
+  </form>
+  {% elif order.confirmed_at %}
+  <p class="confirmation-note">{{ t('success.already_confirmed') }}</p>
+  {% elif order.order_type == 'preorder' %}
+  <p>{{ t('success.manager_ready_note') }}</p>
+  {% endif %}
+  <a class="store-button" href="{{ url_for('store.index') }}">{{ t('success.back_catalog') }}</a>
+</section>
+{% endblock %}

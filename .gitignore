@@ -1,0 +1,35 @@
+# Python / local environment
+.venv/
+node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Runtime data — never commit customer catalog databases or uploads
+data/
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+
+# Local credentials and runtime data for the Hoster.by deployment
+hoster/config/database.php
+hoster/config/config.php
+hoster/storage/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# Local PyInstaller build artifacts (CI uploads dist/CMS.exe separately)
+CMS.spec
+build/
+dist/

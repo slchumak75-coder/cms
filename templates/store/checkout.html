@@ -1,0 +1,50 @@
+{% extends "store/base.html" %}
+{% block title %}{% if delivery.status == 'preorder' %}{{ t('checkout.preorder_title') }}{% else %}{{ t('checkout.order_title') }}{% endif %} — {{ t('common.site_name') }}{% endblock %}
+{% block content %}
+<div class="store-section-heading"><h1>{% if delivery.status == 'preorder' %}{{ t('checkout.preorder_title') }}{% else %}{{ t('checkout.order_title') }}{% endif %}</h1><a href="{{ url_for('store.cart') }}">{{ t('checkout.back') }}</a></div>
+{% if errors %}<div class="form-errors" role="alert"><strong>{{ t('checkout.check_errors') }}</strong><ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="checkout-layout">
+  <form class="checkout-form" method="post" action="{{ url_for('store.place_order', _preserve_price_type=False) }}">
+    {{ csrf_field() }}
+    {% if price_type != 'retail' %}<input type="hidden" name="price_type" value="{{ price_type }}">{% endif %}
+    <h2>{{ t('checkout.contacts') }}</h2>
+    <label>{{ t('checkout.customer_name') }} <input type="text" name="customer_name" value="{{ form.get('customer_name', '') }}" maxlength="120" required></label>
+    <label>{{ t('checkout.phone') }} <input type="tel" name="customer_phone" value="{{ form.get('customer_phone', '') }}" maxlength="40" required></label>
+    <label>{{ t('checkout.email') }} <input type="email" name="customer_email" value="{{ form.get('customer_email', '') }}" maxlength="255"></label>
+    {% set hide_contact_empty_note = true %}
+    {% include "store/_contact_channels.html" %}
+    <fieldset class="payment-fieldset">
+      <legend>{{ t('checkout.payment_legend') }}</legend>
+      <div class="payment-options">
+        {% for value, label in payment_options %}
+        <label class="payment-option">
+          <input type="radio" name="payment_method" value="{{ value }}" {% if selected_payment_method == value %}checked{% endif %} required>
+          <span>{{ label }}</span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <fieldset class="pickup-fieldset">
+      <legend>{{ t('checkout.pickup_legend') }}</legend>
+      {% for point in points %}
+      <label class="pickup-option">
+        <input type="radio" name="pickup_point" value="{{ point.code }}" {% if form.get('pickup_point') == point.code %}checked{% endif %} required>
+        <span><strong>{{ point.name }}</strong><small>{{ point.address }}<br>{{ point.schedule }}</small></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <label>{{ t('checkout.comment') }} <textarea name="comment" rows="4" maxlength="2000" placeholder="{{ t('checkout.comment_placeholder') }}">{{ form.get('comment', '') }}</textarea></label>
+    <button class="store-button" type="submit">{% if delivery.status == 'preorder' %}{{ t('checkout.submit_preorder') }}{% else %}{{ t('checkout.submit_order') }}{% endif %}</button>
+    <p class="form-note">{% if delivery.status == 'preorder' %}{{ t('checkout.preorder_note') }}{% else %}{{ t('checkout.order_note') }}{% endif %}</p>
+  </form>
+  <aside class="order-summary">
+    <h2>{% if delivery.status == 'preorder' %}{{ t('checkout.summary_preorder') }}{% else %}{{ t('checkout.summary_order') }}{% endif %}</h2>
+    {% for item in items %}<div class="summary-row"><span>{{ item.name }} × {{ item.quantity }}{% if item.price_fallback %} <small>({{ t('common.retail_price') }})</small>{% endif %}<small class="summary-item-delivery">Доставка: {% if item.delivery_amount is none %}{{ t('common.delivery_pending_short') }}{% else %}{{ '%.2f'|format(item.delivery_amount) }} {{ t('common.currency') }}{% if item.delivery_amount == 0 %} (бесплатно){% endif %}{% endif %}</small></span><strong>{% if item.price_available %}{{ '%.2f'|format(item.line_total) }} {{ t('common.currency') }}{% else %}—{% endif %}</strong></div>{% endfor %}
+    <div class="summary-row"><span>{{ t('checkout.summary.items') }}</span><strong>{{ '%.2f'|format(subtotal) }} {{ t('common.currency') }}</strong></div>
+    <div class="summary-row"><span>{{ t('checkout.summary.delivery') }}</span><strong>{% if delivery.cost is none %}{{ t('common.delivery_pending_short') }}{% elif delivery.cost == 0 %}{{ t('common.free') }}{% else %}{{ '%.2f'|format(delivery.cost) }} {{ t('common.currency') }}{% endif %}</strong></div>
+    <div class="summary-total"><span>{% if delivery.status == 'preorder' %}{{ t('checkout.summary.preorder_total') }}{% else %}{{ t('checkout.summary.total') }}{% endif %}</span><strong>{{ '%.2f'|format(total) }} {{ t('common.currency') }}</strong></div>
+    {% if delivery.note %}<p class="delivery-reference">{{ t('checkout.summary.delivery_note_prefix') }} {{ delivery.note }}</p>{% endif %}
+    {% if delivery.status == 'preorder' %}<p class="preorder-note">{{ t('checkout.summary.preorder_note') }}</p>{% endif %}
+  </aside>
+</div>
+{% endblock %}

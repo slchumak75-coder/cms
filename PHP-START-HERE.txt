@@ -1,0 +1,27 @@
+PHP-ВЕРСИЯ ДЛЯ ЛОКАЛЬНОГО ТЕСТА
+
+Что где находится:
+- hoster/public — публичная часть сайта; именно её нужно открыть в Open Server Panel;
+- hoster/config/config.php.example — шаблон настроек;
+- hoster/database/schema.sql — структура базы данных.
+
+Как запустить:
+1. Распакуйте архив на компьютере.
+2. В Open Server Panel создайте локальный домен, например cms.local.
+3. Поместите папку hoster в каталог этого домена.
+4. В настройках домена укажите document root:
+   .../hoster/public
+5. Выберите PHP 8.2 или 8.3 и включите pdo_mysql, mbstring, zip и dom, если они отключены.
+6. Создайте в Open Server Panel MySQL-базу и пользователя.
+7. Импортируйте файл hoster/database/schema.sql в созданную базу.
+8. Скопируйте hoster/config/config.php.example в hoster/config/config.php.
+   В config.php укажите localhost, порт 3306, имя базы, пользователя и пароль MySQL,
+   локальный адрес сайта и свой секретный ключ/пароль администратора.
+9. Запустите Open Server Panel.
+10. Откройте http://cms.local/api/health — должно быть {"ok": true}.
+    Затем откройте http://cms.local/store/ и http://cms.local/admin/login.
+
+Важно:
+- В архиве нет реальных паролей, базы данных и каталога товаров.
+- Для добавления товаров используйте импорт XLSX в административной панели.
+- config.php с паролями не нужно коммитить или отправлять кому-либо.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/CmsException.php';
 require_once __DIR__ . '/ProductRepository.php';
 require_once __DIR__ . '/Config.php';
+require_once __DIR__ . '/PythonRandom.php';
 
 final class Shop
 {
@@ -29,6 +30,7 @@ final class Shop
 
     private PDO $pdo;
     private ProductRepository $repository;
+    private ?string $cartToken = null;
 
     public function __construct(PDO $pdo)
     {
@@ -50,70 +52,141 @@ final class Shop
     {
         $priceType = $this->priceType(isset($query['price_type']) ? (string)$query['price_type'] : null);
         $priceColumn = self::PRICE_FIELDS[$priceType];
+        $priceValue = $priceType === 'retail' ? $priceColumn : 'COALESCE(' . $priceColumn . ', retail_price)';
+        $caseFold = Database::driver() === 'sqlite' ? 'CASEFOLD' : 'LOWER';
+        $first = static function ($value): string {
+            if (is_array($value)) {
+                $value = reset($value);
+            }
+            return (string)$value;
+        };
         $clauses = [];
         $params = [];
-        $search = trim((string)($query['search'] ?? ''));
+        $filterErrors = [];
+        $search = trim($first($query['search'] ?? ''));
+        $selectedCategory = trim($first($query['category'] ?? ''));
+        $selectedSubcategory = trim($first($query['subcategory'] ?? ''));
+        $selectedBrand = trim($first($query['brand'] ?? ''));
+        $selectedSupplier = trim($first($query['supplier'] ?? ''));
+        $selectedDelivery = trim($first($query['delivery'] ?? ''));
         $terms = $search !== '' ? preg_split('/\s+/u', $search) : [];
         foreach ($terms ?: [] as $term) {
-            $clauses[] = '(name LIKE ? OR sku LIKE ? OR brand LIKE ? OR category LIKE ? OR description LIKE ? OR characteristics LIKE ?)';
-            $like = '%' . $term . '%';
-            array_push($params, $like, $like, $like, $like, $like, $like);
+            // Match Python's literal, casefolded substring search. LIKE would
+            // additionally give user-supplied % and _ wildcard semantics.
+            $clauses[] = '(INSTR(' . $caseFold . '(COALESCE(name, \'\')), ' . $caseFold . '(?)) > 0 OR INSTR(' . $caseFold . '(COALESCE(sku, \'\')), ' . $caseFold . '(?)) > 0)';
+            $params[] = $term;
+            $params[] = $term;
         }
-        foreach (['category', 'subcategory', 'supplier', 'brand'] as $field) {
-            $value = trim((string)($query[$field] ?? ''));
+        foreach ([
+            'category' => $selectedCategory,
+            'subcategory' => $selectedSubcategory,
+            'brand' => $selectedBrand,
+            'supplier' => $selectedSupplier,
+        ] as $field => $value) {
             if ($value !== '') {
-                $clauses[] = $field . ' = ?';
+                $clauses[] = $caseFold . '(COALESCE(' . $field . ', \'\')) = ' . $caseFold . '(?)';
                 $params[] = $value;
             }
         }
-        $stock = (string)($query['stock'] ?? '');
+        $requestedStock = $query['stock'] ?? [];
+        if (!is_array($requestedStock)) {
+            $requestedStock = $requestedStock === '' ? [] : [$requestedStock];
+        }
+        $requestedStock = array_map('strval', $requestedStock);
         $stockSql = [
             'available' => "stock_state IN ('in_stock', 'low_stock')",
             'on_order' => "stock_state = 'unknown'",
             'out' => "stock_state = 'out_of_stock'",
         ];
-        if (isset($stockSql[$stock])) {
-            $clauses[] = $stockSql[$stock];
+        $selectedStock = array_values(array_filter(
+            array_keys($stockSql),
+            static fn(string $value): bool => in_array($value, $requestedStock, true)
+        ));
+        if ($selectedStock) {
+            $stockClauses = [];
+            foreach ($selectedStock as $stock) {
+                $stockClauses[] = $stockSql[$stock];
+            }
+            $clauses[] = '(' . implode(' OR ', $stockClauses) . ')';
         }
-        if (!empty($query['new_only'])) {
+        if ($selectedDelivery === '__blank__') {
+            $clauses[] = "TRIM(COALESCE(delivery_cost, '')) = ''";
+        } elseif ($selectedDelivery !== '') {
+            $clauses[] = $caseFold . '(TRIM(COALESCE(delivery_cost, \'\'))) = ' . $caseFold . '(?)';
+            $params[] = $selectedDelivery;
+        }
+        $isNew = in_array($first($query['is_new'] ?? ''), ['1', 'true'], true);
+        if ($isNew) {
             $clauses[] = 'is_new = 1';
         }
-        foreach (['price_min' => '>=', 'price_max' => '<='] as $key => $operator) {
-            if (isset($query[$key]) && trim((string)$query[$key]) !== '') {
-                $number = $this->parsePrice((string)$query[$key]);
-                if ($number !== null) {
-                    $clauses[] = $priceColumn . ' ' . $operator . ' ?';
-                    $params[] = $number;
-                }
-            }
+        $priceMinRaw = trim($first($query['price_min'] ?? ''));
+        $priceMaxRaw = trim($first($query['price_max'] ?? ''));
+        $priceMin = $priceMinRaw !== '' ? $this->parsePrice($priceMinRaw) : null;
+        $priceMax = $priceMaxRaw !== '' ? $this->parsePrice($priceMaxRaw) : null;
+        if ($priceMinRaw !== '' && $priceMin === null) {
+            $filterErrors[] = 'Введите корректную минимальную цену.';
+        }
+        if ($priceMaxRaw !== '' && $priceMax === null) {
+            $filterErrors[] = 'Введите корректную максимальную цену.';
+        }
+        if ($priceMin !== null) {
+            $clauses[] = $priceValue . ' >= ?';
+            $params[] = $priceMin;
+        }
+        if ($priceMax !== null) {
+            $clauses[] = $priceValue . ' <= ?';
+            $params[] = $priceMax;
+        }
+        if ($priceMin !== null && $priceMax !== null && $priceMin > $priceMax) {
+            $filterErrors[] = 'Минимальная цена не может быть больше максимальной.';
         }
         $where = $clauses ? ' WHERE ' . implode(' AND ', $clauses) : '';
-        $count = $this->pdo->prepare('SELECT COUNT(*) FROM products' . $where);
+        $count = $this->pdo->prepare('SELECT COUNT(*) FROM site_products' . $where);
         $count->execute($params);
         $total = (int)$count->fetchColumn();
 
-        $sort = (string)($query['sort'] ?? 'shuffle');
-        $orders = [
-            'shuffle' => 'id DESC',
-            'newest' => 'created_at DESC, id DESC',
-            'price_asc' => $priceColumn . ' IS NULL, ' . $priceColumn . ' ASC, id ASC',
-            'price_desc' => $priceColumn . ' IS NULL, ' . $priceColumn . ' DESC, id DESC',
-            'name' => 'name ASC, id ASC',
-        ];
-        $order = $orders[$sort] ?? $orders['shuffle'];
-        $pageSize = 20;
-        $requestedSize = (string)($query['page_size'] ?? '20');
-        if ($requestedSize === 'all') {
-            $pageSize = maxProducts();
-        } elseif (in_array((int)$requestedSize, [20, 100], true)) {
-            $pageSize = (int)$requestedSize;
+        $sort = $first($query['sort'] ?? 'shuffle');
+        $sortValues = ['shuffle', 'newest', 'price_asc', 'price_desc', 'name'];
+        if (!in_array($sort, $sortValues, true)) {
+            $sort = 'shuffle';
         }
-        $pages = max(1, (int)ceil($total / $pageSize));
-        $page = min($pages, max(1, (int)($query['page'] ?? 1)));
+        $requestedSize = $first($query['page_size'] ?? '20');
+        if (!in_array($requestedSize, ['20', '100', 'all'], true)) {
+            $requestedSize = '20';
+        }
+        $all = $requestedSize === 'all';
+        $pageSize = $all ? max(1, $total) : (int)$requestedSize;
+        $pages = $all ? 1 : max(1, (int)ceil($total / $pageSize));
+        $page = $all ? 1 : min($pages, max(1, (int)$first($query['page'] ?? 1)));
         $offset = ($page - 1) * $pageSize;
-        $statement = $this->pdo->prepare('SELECT * FROM products' . $where . ' ORDER BY ' . $order . ' LIMIT ' . $pageSize . ' OFFSET ' . $offset);
-        $statement->execute($params);
-        $products = array_map([$this->repository, 'serializeProduct'], $statement->fetchAll());
+
+        if ($sort === 'shuffle') {
+            // Shuffle the complete filtered result before pagination. A stable
+            // source order is required because PythonRandom uses that order.
+            $statement = $this->pdo->prepare('SELECT * FROM site_products' . $where . ' ORDER BY id ASC');
+            $statement->execute($params);
+            $products = array_map([$this->repository, 'serializeProduct'], $statement->fetchAll());
+            $random = new PythonRandom(202612);
+            $random->shuffle($products);
+            if (!$all) {
+                $products = array_slice($products, $offset, $pageSize);
+            }
+        } else {
+            $orders = [
+                'newest' => 'is_new DESC, created_at DESC, id DESC',
+                'price_asc' => 'CASE WHEN ' . $priceValue . ' IS NULL THEN 1 ELSE 0 END, ' . $priceValue . ' ASC, ' . $caseFold . '(COALESCE(name, \'\')) ASC, id DESC',
+                'price_desc' => 'CASE WHEN ' . $priceValue . ' IS NULL THEN 1 ELSE 0 END, ' . $priceValue . ' DESC, ' . $caseFold . '(COALESCE(name, \'\')) ASC, id DESC',
+                'name' => $caseFold . '(COALESCE(name, \'\')) ASC, id ASC',
+            ];
+            $sql = 'SELECT * FROM site_products' . $where . ' ORDER BY ' . $orders[$sort];
+            if (!$all) {
+                $sql .= ' LIMIT ' . $pageSize . ' OFFSET ' . $offset;
+            }
+            $statement = $this->pdo->prepare($sql);
+            $statement->execute($params);
+            $products = array_map([$this->repository, 'serializeProduct'], $statement->fetchAll());
+        }
+
         return [
             'products' => $products,
             'total' => $total,
@@ -121,17 +194,102 @@ final class Shop
             'pages' => $pages,
             'page_size' => $requestedSize,
             'price_type' => $priceType,
+            'filter_errors' => $filterErrors,
+            'search' => $search,
+            'selected_category' => $selectedCategory,
+            'selected_subcategory' => $selectedSubcategory,
+            'selected_brand' => $selectedBrand,
+            'selected_supplier' => $selectedSupplier,
+            'selected_delivery' => $selectedDelivery,
+            'selected_stock' => $selectedStock,
+            'price_min_raw' => $priceMinRaw,
+            'price_max_raw' => $priceMaxRaw,
+            'sort' => $sort,
+            'is_new' => $isNew,
         ];
     }
 
     public function facets(): array
     {
-        return $this->repository->facets();
+        return $this->repository->facets(true);
+    }
+
+    /** Category and subcategory counts used by the preview catalog menu. */
+    public function catalogMenu(): array
+    {
+        $rows = $this->pdo->query("SELECT category, subcategory, COUNT(*) AS count FROM site_products WHERE category <> '' GROUP BY category, subcategory")->fetchAll();
+        $categories = [];
+        foreach ($rows as $row) {
+            $name = (string)$row['category'];
+            if (!isset($categories[$name])) {
+                $categories[$name] = ['name' => $name, 'count' => 0, 'subcategories' => []];
+            }
+            $categories[$name]['count'] += (int)$row['count'];
+            if ((string)$row['subcategory'] !== '') {
+                $categories[$name]['subcategories'][] = [
+                    'name' => (string)$row['subcategory'],
+                    'count' => (int)$row['count'],
+                ];
+            }
+        }
+        $result = array_values($categories);
+        usort($result, static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+        foreach ($result as &$category) {
+            usort($category['subcategories'], static fn(array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+        }
+        unset($category);
+        return $result;
+    }
+
+    /** Delivery choices are labels, not a second order-delivery calculation. */
+    public function deliveryOptions(): array
+    {
+        $rows = $this->pdo->query("SELECT TRIM(COALESCE(delivery_cost, '')) AS name, COUNT(*) AS count FROM site_products GROUP BY TRIM(COALESCE(delivery_cost, ''))")->fetchAll();
+        $options = [];
+        foreach ($rows as $row) {
+            $name = trim((string)$row['name']);
+            $condition = $this->deliveryCondition(['delivery_cost' => $name]);
+            if ($name === '') {
+                $label = SiteContent::text('catalog.filters.not_specified');
+                $value = '__blank__';
+                $rank = 2;
+            } elseif ($condition['kind'] === 'fixed') {
+                $label = SiteContent::text('catalog.filters.delivery_paid');
+                $value = $name;
+                $rank = 1;
+            } elseif ($condition['kind'] === 'conditional') {
+                $label = SiteContent::text('catalog.filters.delivery_free_from');
+                $value = $name;
+                $rank = 1;
+            } else {
+                $label = in_array($condition['kind'], ['manager', 'unknown'], true)
+                    ? SiteContent::text('common.delivery_manager')
+                    : $name;
+                $value = $name;
+                // Python puts the concise "Бесплатно" choice first, then all
+                // other non-empty conditions, and the blank choice last.
+                $rank = $this->lower($label) === 'бесплатно' ? 0 : 1;
+            }
+            $options[] = ['value' => $value, 'name' => $label, 'count' => (int)$row['count'], 'rank' => $rank];
+        }
+        usort($options, static function (array $a, array $b): int {
+            if ($a['rank'] !== $b['rank']) {
+                return $a['rank'] <=> $b['rank'];
+            }
+            return strcasecmp($a['name'], $b['name']);
+        });
+        return array_map(static function (array $option): array {
+            unset($option['rank']);
+            return $option;
+        }, $options);
     }
 
     public function find(int $id): ?array
     {
-        return $this->repository->find($id);
+        $statement = $this->pdo->prepare('SELECT * FROM site_products WHERE id = ?');
+        $statement->execute([$id]);
+        $row = $statement->fetch();
+        return $row ? $this->repository->serializeProduct($row) : null;
     }
 
     public function priceType(?string $requested = null): string
@@ -142,7 +300,7 @@ final class Shop
         }
         if ($requested !== 'retail') {
             $column = self::PRICE_FIELDS[$requested];
-            $statement = $this->pdo->query('SELECT 1 FROM products WHERE ' . $column . ' IS NOT NULL LIMIT 1');
+            $statement = $this->pdo->query('SELECT 1 FROM site_products WHERE ' . $column . ' IS NOT NULL LIMIT 1');
             if (!$statement->fetchColumn()) {
                 return 'retail';
             }
@@ -150,12 +308,62 @@ final class Shop
         return $requested;
     }
 
-    public function cart(): array
+    private function requestedCartToken(): ?string
     {
-        $raw = $_SESSION['cart'] ?? [];
-        if (!is_array($raw)) {
+        $token = $_REQUEST['cart'] ?? ($_GET['cart'] ?? ($_POST['cart'] ?? ''));
+        return is_string($token) && preg_match('/^[a-f0-9]{32}$/D', $token) ? $token : null;
+    }
+
+    /** Return the token used in storefront URLs, creating one for a new visit. */
+    public function cartToken(): string
+    {
+        if ($this->cartToken !== null) {
+            return $this->cartToken;
+        }
+        $requested = $this->requestedCartToken();
+        $token = $requested ?? bin2hex(random_bytes(16));
+        if ($requested === null) {
+            // Migrate the legacy session cart before caching the new token;
+            // cart() still has to read the session during this migration.
+            $existing = $this->cart();
+            if ($existing) {
+                $this->saveTokenCart($token, $existing);
+            }
+        }
+        $this->cartToken = $token;
+        return $token;
+    }
+
+    private function loadTokenCart(string $token): array
+    {
+        $statement = $this->pdo->prepare('SELECT items_json FROM cart_sessions WHERE token = ?');
+        $statement->execute([$token]);
+        $raw = $statement->fetchColumn();
+        if (!is_string($raw) || $raw === '') {
             return [];
         }
+        $decoded = json_decode($raw, true);
+        return $this->normalizeCart(is_array($decoded) ? $decoded : []);
+    }
+
+    private function saveTokenCart(string $token, array $cart): void
+    {
+        $normalized = $this->normalizeCart($cart);
+        if (!$normalized) {
+            $this->pdo->prepare('DELETE FROM cart_sessions WHERE token = ?')->execute([$token]);
+            return;
+        }
+        $json = json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            $statement = $this->pdo->prepare('INSERT INTO cart_sessions (token, items_json) VALUES (?, ?) ON CONFLICT(token) DO UPDATE SET items_json = excluded.items_json, updated_at = CURRENT_TIMESTAMP');
+        } else {
+            $statement = $this->pdo->prepare('INSERT INTO cart_sessions (token, items_json) VALUES (?, ?) ON DUPLICATE KEY UPDATE items_json = VALUES(items_json), updated_at = CURRENT_TIMESTAMP');
+        }
+        $statement->execute([$token, $json]);
+    }
+
+    private function normalizeCart(array $raw): array
+    {
         $cart = [];
         foreach ($raw as $id => $quantity) {
             $id = (int)$id;
@@ -167,15 +375,23 @@ final class Shop
         return $cart;
     }
 
+    public function cart(): array
+    {
+        $token = $this->requestedCartToken() ?? $this->cartToken;
+        if ($token !== null) {
+            return $this->loadTokenCart($token);
+        }
+        $raw = $_SESSION['cart'] ?? [];
+        return $this->normalizeCart(is_array($raw) ? $raw : []);
+    }
+
     public function saveCart(array $cart): void
     {
-        $normalized = [];
-        foreach ($cart as $id => $quantity) {
-            $id = (int)$id;
-            $quantity = (int)$quantity;
-            if ($id > 0 && $quantity > 0) {
-                $normalized[$id] = min(999, $quantity);
-            }
+        $normalized = $this->normalizeCart($cart);
+        $token = $this->requestedCartToken();
+        if ($token !== null) {
+            $this->saveTokenCart($token, $normalized);
+            return;
         }
         $_SESSION['cart'] = $normalized;
     }
@@ -219,7 +435,7 @@ final class Shop
         }
         $ids = array_keys($cart);
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
-        $statement = $this->pdo->prepare('SELECT * FROM products WHERE id IN (' . $placeholders . ')');
+        $statement = $this->pdo->prepare('SELECT * FROM site_products WHERE id IN (' . $placeholders . ')');
         $statement->execute($ids);
         $rows = [];
         foreach ($statement->fetchAll() as $row) {
@@ -258,39 +474,56 @@ final class Shop
     public function delivery(array $items): array
     {
         $subtotal = round(array_sum(array_map(static fn(array $item): float => (float)$item['line_total'], $items)), 2);
-        $conditions = array_map([$this, 'deliveryCondition'], $items);
+        $calculatedItems = [];
         $notes = [];
-        $fixed = [];
-        $thresholds = [];
         $pending = false;
-        foreach ($conditions as $condition) {
+        $cost = 0.0;
+
+        foreach ($items as $item) {
+            $condition = $this->deliveryCondition($item);
+            $amount = 0.0;
+            $itemPending = false;
+
+            if (in_array($condition['kind'], ['manager', 'unknown'], true)) {
+                $itemPending = true;
+            } elseif ($condition['kind'] === 'fixed') {
+                // A fixed condition belongs to this order line, not to the
+                // whole cart. Different paid lines can therefore coexist.
+                $amount = round((float)$condition['amount'], 2);
+            } elseif ($condition['kind'] === 'conditional') {
+                // "Free from" remains an order-subtotal rule. The resulting
+                // free/pending decision is still stored on this line.
+                if ($subtotal + 0.000001 < (float)$condition['threshold']) {
+                    $itemPending = true;
+                }
+            }
+
+            $item['delivery_amount'] = $itemPending ? null : $amount;
+            $item['delivery_note'] = $condition['note'];
+            $item['delivery_pending'] = $itemPending;
+            $item['delivery_condition'] = $condition;
+            $calculatedItems[] = $item;
+
+            if ($itemPending) {
+                $pending = true;
+            } else {
+                $cost += (float)$item['delivery_amount'];
+            }
             if ($condition['note'] !== '' && !in_array($condition['kind'], ['none', 'free'], true) && !in_array($condition['note'], $notes, true)) {
                 $notes[] = $condition['note'];
             }
-            if ($condition['kind'] === 'fixed') {
-                $fixed[number_format((float)$condition['amount'], 2, '.', '')] = true;
-            }
-            if ($condition['kind'] === 'conditional') {
-                $thresholds[] = (float)$condition['threshold'];
-            }
-            if (in_array($condition['kind'], ['manager', 'unknown'], true)) {
-                $pending = true;
-            }
         }
-        if (count($fixed) > 1) {
-            $pending = true;
-            $notes[] = 'Несколько сумм доставки требуют согласования';
-        }
-        foreach ($thresholds as $threshold) {
-            if ($subtotal + 0.000001 < $threshold) {
-                $pending = true;
-            }
-        }
-        if ($pending) {
-            return ['status' => 'preorder', 'subtotal' => $subtotal, 'cost' => null, 'total' => $subtotal, 'note' => implode(' · ', array_unique($notes)), 'requires_manager' => true];
-        }
-        $cost = $fixed ? round((float)array_key_first($fixed), 2) : 0.0;
-        return ['status' => 'order', 'subtotal' => $subtotal, 'cost' => $cost, 'total' => round($subtotal + $cost, 2), 'note' => implode(' · ', array_unique($notes)), 'requires_manager' => false];
+
+        $cost = round($cost, 2);
+        return [
+            'status' => $pending ? 'preorder' : 'order',
+            'subtotal' => $subtotal,
+            'cost' => $pending ? null : $cost,
+            'total' => $pending ? $subtotal : round($subtotal + $cost, 2),
+            'note' => implode(' · ', array_unique($notes)),
+            'requires_manager' => $pending,
+            'items' => $calculatedItems,
+        ];
     }
 
     public function deliveryCondition(array $product): array
@@ -334,6 +567,117 @@ final class Shop
     public function pickupPoints(): array
     {
         return $this->pdo->query('SELECT * FROM pickup_points ORDER BY id')->fetchAll();
+    }
+
+    public function pickupPoint(int $id): ?array
+    {
+        $statement = $this->pdo->prepare('SELECT * FROM pickup_points WHERE id = ?');
+        $statement->execute([$id]);
+        $point = $statement->fetch();
+        if ($point) {
+            $point['id'] = (int)$point['id'];
+        }
+        return $point ?: null;
+    }
+
+    private function pickupValues(array $input, ?array $current = null): array
+    {
+        $fields = ['code', 'name', 'address', 'schedule', 'phone', 'phone_href', 'map_url', 'map_embed_url'];
+        $unknown = array_values(array_diff(array_keys($input), $fields));
+        if ($unknown) {
+            sort($unknown, SORT_STRING);
+            throw new CmsException('Неизвестные поля пункта выдачи: ' . implode(', ', $unknown));
+        }
+        $values = [];
+        foreach ($fields as $field) {
+            $values[$field] = (string)($current[$field] ?? '');
+            if (array_key_exists($field, $input)) {
+                if (!is_string($input[$field])) {
+                    throw new CmsException('Поле ' . $field . ' должно быть текстом');
+                }
+                $values[$field] = trim($input[$field]);
+            }
+        }
+        foreach (['code', 'name', 'address'] as $field) {
+            if ($values[$field] === '') {
+                throw new CmsException('Заполните поле ' . $field);
+            }
+        }
+        if (!preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/', $values['code'])) {
+            throw new CmsException('Код пункта должен содержать латинские буквы, цифры, дефис или подчёркивание');
+        }
+        foreach (['name', 'address', 'schedule', 'phone', 'phone_href'] as $field) {
+            if (strlen($values[$field]) > 2000) {
+                throw new CmsException('Поле ' . $field . ' слишком длинное');
+            }
+        }
+        $phoneChanged = $current !== null && array_key_exists('phone', $input) && $values['phone'] !== trim((string)($current['phone'] ?? ''));
+        $hrefChanged = $current !== null && array_key_exists('phone_href', $input) && $values['phone_href'] !== trim((string)($current['phone_href'] ?? ''));
+        $digits = preg_replace('/\D/', '', $values['phone']);
+        if ($phoneChanged && !$hrefChanged) {
+            $values['phone_href'] = $digits !== '' ? '+' . $digits : '';
+        } elseif ($values['phone'] !== '' && $values['phone_href'] === '') {
+            $values['phone_href'] = $digits !== '' ? '+' . $digits : '';
+        }
+        foreach (['map_url', 'map_embed_url'] as $field) {
+            $value = $values[$field];
+            $parts = $value === '' ? [] : parse_url($value);
+            $valid = $value === '' || ($parts !== false && isset($parts['scheme'], $parts['host']) && in_array($parts['scheme'], ['http', 'https'], true));
+            if (strlen($value) > 4000 || !$valid) {
+                throw new CmsException('Поле ' . $field . ' должно содержать корректную HTTP(S) ссылку');
+            }
+        }
+        return $values;
+    }
+
+    public function createPickupPoint(array $input): array
+    {
+        $values = $this->pickupValues($input);
+        $fields = array_keys($values);
+        try {
+            $statement = $this->pdo->prepare('INSERT INTO pickup_points (' . implode(', ', $fields) . ') VALUES (' . implode(', ', array_fill(0, count($fields), '?')) . ')');
+            $statement->execute(array_values($values));
+        } catch (PDOException $error) {
+            if ((string)$error->getCode() === '23000') {
+                throw new CmsException('Пункт с таким кодом уже существует', 409);
+            }
+            throw $error;
+        }
+        return $this->pickupPoint((int)$this->pdo->lastInsertId());
+    }
+
+    public function updatePickupPoint(int $id, array $input): array
+    {
+        $current = $this->pickupPoint($id);
+        if ($current === null) {
+            throw new CmsException('Пункт выдачи не найден', 404);
+        }
+        $values = $this->pickupValues($input, $current);
+        $fields = array_keys($values);
+        $assignments = implode(', ', array_map(static fn(string $field): string => $field . ' = ?', $fields));
+        try {
+            $statement = $this->pdo->prepare('UPDATE pickup_points SET ' . $assignments . ' WHERE id = ?');
+            $statement->execute(array_merge(array_values($values), [$id]));
+        } catch (PDOException $error) {
+            if ((string)$error->getCode() === '23000') {
+                throw new CmsException('Пункт с таким кодом уже существует', 409);
+            }
+            throw $error;
+        }
+        return $this->pickupPoint($id);
+    }
+
+    public function deletePickupPoint(int $id): void
+    {
+        if ($this->pickupPoint($id) === null) {
+            throw new CmsException('Пункт выдачи не найден', 404);
+        }
+        $statement = $this->pdo->prepare('SELECT 1 FROM orders WHERE pickup_point_id = ? OR confirmed_pickup_point_id = ? LIMIT 1');
+        $statement->execute([$id, $id]);
+        if ($statement->fetchColumn()) {
+            throw new CmsException('Нельзя удалить пункт, к которому привязаны заказы', 409);
+        }
+        $this->pdo->prepare('DELETE FROM pickup_points WHERE id = ?')->execute([$id]);
     }
 
     public function checkoutForm(array $input): array
@@ -444,6 +788,7 @@ final class Shop
             throw new CmsException('Проверьте поля формы.', 400, ['errors' => $errors, 'form' => $form, 'delivery' => $delivery, 'items' => $items]);
         }
         $isPreorder = $delivery['status'] === 'preorder';
+        $items = $delivery['items'];
         $orderNumber = 'SM-' . gmdate('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
         $token = bin2hex(random_bytes(32));
         $details = [];
@@ -465,9 +810,12 @@ final class Shop
                 json_encode($details, JSON_UNESCAPED_UNICODE), $form['payment_method'], '', '',
             ]);
             $orderId = (int)$this->pdo->lastInsertId();
-            $itemStatement = $this->pdo->prepare('INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, line_total) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            $itemStatement = $this->pdo->prepare('INSERT INTO order_items (order_id, product_id, sku, name, quantity, unit_price, line_total, delivery_cost, delivery_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
             foreach ($items as $item) {
-                $itemStatement->execute([$orderId, $item['id'], $item['sku'], $item['name'], $item['quantity'], $item['unit_price'], $item['line_total']]);
+                $itemStatement->execute([
+                    $orderId, $item['id'], $item['sku'], $item['name'], $item['quantity'],
+                    $item['unit_price'], $item['line_total'], $item['delivery_amount'], $item['delivery_note'],
+                ]);
             }
             $this->pdo->commit();
         } catch (Throwable $error) {
@@ -498,25 +846,124 @@ final class Shop
         return $order;
     }
 
-    public function orderItems(int $orderId): array
+    public function orderItems(int $orderId, bool $includeImporter = false): array
     {
-        $statement = $this->pdo->prepare('SELECT oi.*, p.importer AS importer, p.image_url AS image_url FROM order_items oi LEFT JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ? ORDER BY oi.id');
+        if ($includeImporter) {
+            // The administrator needs the current product data, but an order
+            // line must remain usable when its product was deleted or its SKU
+            // was changed. Python falls back to the SKU in that case.
+            $statement = $this->pdo->prepare(
+                "SELECT oi.*, COALESCE(NULLIF(TRIM(product_by_id.importer), ''), NULLIF(TRIM(product_by_sku.importer), ''), '') AS importer, " .
+                "COALESCE(NULLIF(TRIM(product_by_id.image_url), ''), NULLIF(TRIM(product_by_sku.image_url), ''), '') AS image_url " .
+                'FROM order_items oi LEFT JOIN products product_by_id ON product_by_id.id = oi.product_id ' .
+                'LEFT JOIN products product_by_sku ON product_by_sku.sku = oi.sku WHERE oi.order_id = ? ORDER BY oi.id'
+            );
+        } else {
+            // The public/API representation deliberately contains only the
+            // stored order-line columns, just like the Python reference.
+            $statement = $this->pdo->prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id');
+        }
         $statement->execute([$orderId]);
-        return $statement->fetchAll();
+        $items = $statement->fetchAll();
+        foreach ($items as &$item) {
+            foreach (['id', 'order_id', 'product_id', 'quantity'] as $field) {
+                if (array_key_exists($field, $item) && $item[$field] !== null) {
+                    $item[$field] = (int)$item[$field];
+                }
+            }
+            foreach (['unit_price', 'line_total', 'delivery_cost'] as $field) {
+                if (array_key_exists($field, $item) && $item[$field] !== null) {
+                    $item[$field] = (float)$item[$field];
+                }
+            }
+            $item['delivery_amount'] = $item['delivery_cost'] ?? null;
+            $item['delivery_note'] = (string)($item['delivery_note'] ?? '');
+            $item['delivery_pending'] = $item['delivery_amount'] === null || $item['delivery_amount'] === '';
+        }
+        unset($item);
+        return $items;
     }
 
-    public function orderWithItems(int $id): ?array
+    /** Calculate the aggregate from line snapshots, never from one order charge. */
+    private function storedDelivery(array $items, float $subtotal): array
+    {
+        $pending = false;
+        $cost = 0.0;
+        $notes = [];
+        foreach ($items as $item) {
+            if (array_key_exists('delivery_amount', $item)) {
+                $amount = $item['delivery_amount'];
+            } elseif (array_key_exists('delivery_cost', $item)) {
+                $amount = $item['delivery_cost'];
+            } else {
+                // Rows created by older integrations had no delivery field.
+                $amount = 0.0;
+            }
+            $note = trim((string)($item['delivery_note'] ?? ''));
+            if ($note !== '' && strpos($this->lower($note), 'бесплатн') !== 0 && !in_array($note, $notes, true)) {
+                $notes[] = $note;
+            }
+            if ($amount === null || $amount === '') {
+                $pending = true;
+                continue;
+            }
+            $cost += (float)$amount;
+        }
+        $cost = round($cost, 2);
+        return [
+            'pending' => $pending,
+            'cost' => $pending ? null : $cost,
+            'total' => $pending ? $subtotal : round($subtotal + $cost, 2),
+            'note' => implode(' · ', $notes),
+        ];
+    }
+
+    public function orderWithItems(int $id, bool $includeImporter = false): ?array
     {
         $order = $this->order($id);
         if ($order === null) {
             return null;
         }
-        $order['items'] = $this->orderItems($id);
+        $legacyDeliveryCost = $order['delivery_cost'] ?? null;
+        $legacyOrderType = $order['order_type'] ?? 'order';
+        $order['items'] = $this->orderItems($id, $includeImporter);
+        foreach ($order['items'] as $index => &$item) {
+            // Backfill only the legacy shape. New orders always have a line
+            // snapshot; a genuinely pending preorder must remain pending.
+            if (($item['delivery_cost'] ?? null) === null && ($legacyDeliveryCost !== null || $legacyOrderType === 'order')) {
+                $item['delivery_cost'] = $index === 0
+                    ? ($legacyDeliveryCost !== null ? (float)$legacyDeliveryCost : 0.0)
+                    : 0.0;
+                $item['delivery_amount'] = $item['delivery_cost'];
+                $item['delivery_pending'] = false;
+            }
+        }
+        unset($item);
         $order['items_total'] = round(array_sum(array_map(static fn(array $item): float => (float)$item['line_total'], $order['items'])), 2);
-        $order['delivery_pending'] = ($order['order_type'] === 'preorder' && $order['delivery_cost'] === null);
-        $order['can_finalize'] = ($order['order_type'] === 'preorder' && $order['delivery_cost'] !== null && empty($order['confirmed_at']));
-        $order['can_send_link'] = !$order['delivery_pending'] && !empty($order['customer_token']);
-        $order['link_url'] = $order['can_send_link'] ? $this->orderLink($order) : '';
+        if ($order['items']) {
+            $delivery = $this->storedDelivery($order['items'], $order['items_total']);
+            $order['delivery_cost'] = $delivery['cost'];
+            $order['delivery_note'] = $delivery['note'];
+            $order['total'] = $delivery['total'];
+            $order['delivery_pending'] = $delivery['pending'];
+        } else {
+            // Do not erase totals on old orders which have no item rows.
+            $order['delivery_pending'] = $legacyOrderType === 'preorder' && $legacyDeliveryCost === null;
+        }
+        $order['items_total'] = (float)$order['items_total'];
+        $order['delivery_cost'] = $order['delivery_cost'] === null ? null : (float)$order['delivery_cost'];
+        $order['total'] = (float)$order['total'];
+        $order['can_finalize'] = $legacyOrderType === 'preorder'
+            && !$order['delivery_pending']
+            && $order['delivery_cost'] !== null
+            && empty($order['confirmed_at']);
+        $order['masked_contacts'] = [];
+        foreach ($order['contact_channels'] as $channel) {
+            $order['masked_contacts'][$channel] = self::maskContact((string)($order['contact_details'][$channel] ?? ''));
+        }
+        // This flag describes delivery readiness. Bearer-token authorization
+        // is enforced separately by authorizedOrder().
+        $order['can_send_link'] = !$order['delivery_pending'];
         return $order;
     }
 
@@ -536,7 +983,9 @@ final class Shop
     public function finalizeOrder(int $id, array $input, string $token, bool $allowOrdinary = false): array
     {
         $existing = $this->authorizedOrder($id, $token);
-        $existing['items_total'] = round(array_sum(array_map(static fn(array $item): float => (float)$item['line_total'], $this->orderItems($id))), 2);
+        $existing['items'] = $this->orderItems($id);
+        $existing['items_total'] = round(array_sum(array_map(static fn(array $item): float => (float)$item['line_total'], $existing['items'])), 2);
+        $storedDelivery = $this->storedDelivery($existing['items'], $existing['items_total']);
         if (!empty($existing['confirmed_at'])) {
             throw new CmsException('Заказ уже подтверждён. Повторная отправка не требуется.', 409);
         }
@@ -544,7 +993,7 @@ final class Shop
         if (!$isPreorder && !$allowOrdinary) {
             throw new CmsException('Для этого заказа не требуется повторное оформление.', 404);
         }
-        if ($isPreorder && $existing['delivery_cost'] === null) {
+        if ($isPreorder && $storedDelivery['pending']) {
             throw new CmsException('Стоимость доставки ещё не согласована менеджером.', 400);
         }
         // Omitted fields on the compact confirmation form keep saved values.
@@ -571,18 +1020,18 @@ final class Shop
             }
         }
         $form = $this->checkoutForm($input);
-        $items = $this->orderItems($id);
+        $items = $existing['items'];
         [$point, $errors] = $this->validateCheckout($form, $items);
         if ($errors) {
             throw new CmsException('Проверьте поля формы.', 400, ['errors' => $errors, 'form' => $form]);
         }
-        $total = round((float)$existing['items_total'] + (float)$existing['delivery_cost'], 2);
+        $total = $storedDelivery['total'];
         $confirmedAt = gmdate('Y-m-d H:i:s');
         $details = [];
         foreach ($form['contact_channels'] as $channel) {
             $details[$channel] = $form['contact_details'][$channel] ?? '';
         }
-        $sql = 'UPDATE orders SET customer_name = ?, customer_phone = ?, customer_email = ?, pickup_point_id = ?, comment = ?, status = ?, order_type = ?, total = ?, contact_channels = ?, contact_details = ?, confirmed_at = ?, confirmed_pickup_point_id = ?, confirmed_pickup_name = ?, confirmed_pickup_address = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND confirmed_at IS NULL';
+        $sql = 'UPDATE orders SET customer_name = ?, customer_phone = ?, customer_email = ?, pickup_point_id = ?, comment = ?, status = ?, order_type = ?, total = ?, delivery_cost = ?, delivery_note = ?, contact_channels = ?, contact_details = ?, confirmed_at = ?, confirmed_pickup_point_id = ?, confirmed_pickup_name = ?, confirmed_pickup_address = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND confirmed_at IS NULL';
         if ($isPreorder) {
             $sql .= " AND order_type = 'preorder'";
         }
@@ -590,6 +1039,7 @@ final class Shop
         $statement->execute([
             $form['customer_name'], $form['customer_phone'], $form['customer_email'], $point['id'], $form['comment'],
             $isPreorder ? 'new' : $existing['status'], 'order', $total,
+            $storedDelivery['cost'], $storedDelivery['note'],
             json_encode($form['contact_channels'], JSON_UNESCAPED_UNICODE), json_encode($details, JSON_UNESCAPED_UNICODE),
             $confirmedAt, $point['id'], $point['name'], $point['address'], $id,
         ]);
@@ -604,7 +1054,7 @@ final class Shop
         return $this->finalizeOrder($id, $input, $token, true);
     }
 
-    public function orders(?string $status = null): array
+    public function orders(?string $status = null, bool $includeImporter = false): array
     {
         $sql = 'SELECT id FROM orders';
         $params = [];
@@ -619,7 +1069,21 @@ final class Shop
         $statement = $this->pdo->prepare($sql);
         $statement->execute($params);
         $ids = array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
-        return array_map(fn(int $id): array => $this->orderWithItems($id), $ids);
+        $result = [];
+        foreach ($ids as $id) {
+            $order = $this->orderWithItems($id, $includeImporter);
+            // pickup_code is needed by the customer confirmation form, but
+            // the reference list API exposes only pickup_name/address.
+            unset($order['pickup_code']);
+            if ($includeImporter) {
+                // link_url is an admin-render field, not part of the JSON API.
+                $order['link_url'] = $order['can_send_link'] && !empty($order['customer_token'])
+                    ? $this->orderLink($order)
+                    : '';
+            }
+            $result[] = $order;
+        }
+        return $result;
     }
 
     public function statistics(): array
@@ -650,28 +1114,96 @@ final class Shop
         if (!isset(self::STATUSES[$status])) {
             throw new CmsException('Неизвестный статус заказа.', 400);
         }
-        $delivery = $order['delivery_cost'];
-        if (array_key_exists('delivery_cost', $input) || array_key_exists('delivery_mode', $input)) {
-            if (($input['delivery_mode'] ?? '') === 'free') {
-                $delivery = 0.0;
-            } else {
-                $raw = trim((string)($input['delivery_cost'] ?? ''));
-                if ($raw === '') {
-                    $delivery = $order['order_type'] === 'preorder' ? null : 0.0;
+
+        $items = $this->orderItems($id);
+        $modeInput = $input['delivery_mode'] ?? null;
+        $costInput = $input['delivery_cost'] ?? null;
+        $itemDelivery = is_array($modeInput) || is_array($costInput);
+        $legacyDelivery = !$itemDelivery && (array_key_exists('delivery_cost', $input) || array_key_exists('delivery_mode', $input));
+
+        if ($itemDelivery) {
+            $modes = is_array($modeInput) ? $modeInput : [];
+            $costs = is_array($costInput) ? $costInput : [];
+            foreach ($items as &$item) {
+                $itemId = (int)$item['id'];
+                $hasMode = array_key_exists($itemId, $modes);
+                $hasCost = array_key_exists($itemId, $costs);
+                $currentAmount = $item['delivery_amount'];
+                if (!$hasMode && !$hasCost) {
+                    // The form submits every line, but preserving an omitted
+                    // line makes partial API updates safe as well.
+                    continue;
+                }
+                $mode = $hasMode ? (string)$modes[$itemId] : ($hasCost ? 'amount' : ($currentAmount !== null && (float)$currentAmount == 0.0 ? 'free' : 'amount'));
+                if ($mode === 'free') {
+                    $item['delivery_amount'] = 0.0;
                 } else {
-                    $delivery = $this->parsePrice($raw);
-                    if ($delivery === null) {
-                        throw new CmsException('Сумма доставки должна быть неотрицательным числом.', 400);
+                    $raw = $hasCost ? trim((string)$costs[$itemId]) : ($currentAmount === null ? '' : (string)$currentAmount);
+                    if ($raw === '') {
+                        $item['delivery_amount'] = null;
+                    } else {
+                        $amount = $this->parsePrice($raw);
+                        if ($amount === null) {
+                            throw new CmsException('Сумма доставки должна быть неотрицательным числом.', 400);
+                        }
+                        $item['delivery_amount'] = $amount;
                     }
                 }
+                $item['delivery_pending'] = $item['delivery_amount'] === null;
             }
+            unset($item);
+        } elseif ($legacyDelivery) {
+            // Backward compatibility for the old order-level form. Its single
+            // amount is kept on the first line; all other lines become free.
+            // The new form uses delivery_mode[item_id] arrays instead.
+            $mode = (string)($input['delivery_mode'] ?? '');
+            $raw = trim((string)($input['delivery_cost'] ?? ''));
+            if ($mode === 'free') {
+                $legacyAmount = 0.0;
+            } elseif ($raw === '') {
+                $legacyAmount = $order['order_type'] === 'preorder' ? null : 0.0;
+            } else {
+                $legacyAmount = $this->parsePrice($raw);
+                if ($legacyAmount === null) {
+                    throw new CmsException('Сумма доставки должна быть неотрицательным числом.', 400);
+                }
+            }
+            foreach ($items as $index => &$item) {
+                $item['delivery_amount'] = $index === 0 ? $legacyAmount : 0.0;
+                $item['delivery_pending'] = $item['delivery_amount'] === null;
+                if ($index > 0) {
+                    $item['delivery_note'] = '';
+                }
+            }
+            unset($item);
         }
-        $aggregate = $this->pdo->prepare('SELECT COALESCE(SUM(line_total), 0) FROM order_items WHERE order_id = ?');
-        $aggregate->execute([$id]);
-        $itemsTotal = (float)$aggregate->fetchColumn();
-        $total = round($itemsTotal + (float)($delivery ?? 0), 2);
-        $statement = $this->pdo->prepare('UPDATE orders SET status = ?, delivery_cost = ?, total = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
-        $statement->execute([$status, $delivery, $total, $id]);
+
+        $itemsTotal = round(array_sum(array_map(static fn(array $item): float => (float)$item['line_total'], $items)), 2);
+        $delivery = $this->storedDelivery($items, $itemsTotal);
+        if ($delivery['pending'] && !array_key_exists('status', $input) && $order['order_type'] === 'order') {
+            // Clearing a delivery on an ordinary order starts the approval
+            // workflow. An explicit manager status always remains authoritative.
+            $status = 'preorder';
+        }
+        // Keep the existing preorder until the buyer finalizes it. A status
+        // change alone must not turn an approved preorder into a new order.
+        $orderType = $delivery['pending'] ? 'preorder' : $order['order_type'];
+
+        $this->pdo->beginTransaction();
+        try {
+            if ($itemDelivery || $legacyDelivery) {
+                $statement = $this->pdo->prepare('UPDATE order_items SET delivery_cost = ?, delivery_note = ? WHERE id = ? AND order_id = ?');
+                foreach ($items as $item) {
+                    $statement->execute([$item['delivery_amount'], (string)($item['delivery_note'] ?? ''), $item['id'], $id]);
+                }
+            }
+            $statement = $this->pdo->prepare('UPDATE orders SET status = ?, order_type = ?, delivery_cost = ?, delivery_note = ?, total = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?');
+            $statement->execute([$status, $orderType, $delivery['cost'], $delivery['note'], $delivery['total'], $id]);
+            $this->pdo->commit();
+        } catch (Throwable $error) {
+            $this->pdo->rollBack();
+            throw $error;
+        }
     }
 
     public function markSent(int $id): void
@@ -753,6 +1285,6 @@ final class Shop
 
     private function lower(string $value): string
     {
-        return function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value);
+        return Product::lower($value);
     }
 }

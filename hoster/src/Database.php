@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/Config.php';
 require_once __DIR__ . '/Product.php';
+require_once __DIR__ . '/Unicode.php';
 require_once __DIR__ . '/Schema.php';
 
 final class Database
@@ -31,6 +32,11 @@ final class Database
             ]);
             $pdo->exec('PRAGMA foreign_keys = ON');
             $pdo->exec('PRAGMA busy_timeout = 5000');
+            if (method_exists($pdo, 'sqliteCreateFunction')) {
+                $pdo->sqliteCreateFunction('CASEFOLD', static function ($value): string {
+                    return Unicode::casefold((string)($value ?? ''));
+                }, 1);
+            }
         } else {
             $host = (string)($config['host'] ?? 'localhost');
             $port = (string)($config['port'] ?? '3306');

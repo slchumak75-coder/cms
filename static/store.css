@@ -133,6 +133,7 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
 .cart-row-info { display: flex; flex-direction: column; gap: 4px; }
 .cart-row-info a { text-decoration: none; }
 .cart-row-info span { color: var(--store-muted); font-size: 12px; }
+.cart-item-delivery { color: var(--store-ink) !important; }
 .cart-quantity { display: flex; align-items: end; gap: 7px; }
 .cart-quantity label { display: flex; flex-direction: column; gap: 4px; color: var(--store-muted); font-size: 11px; }
 .cart-quantity input { width: 70px; padding: 7px; border: 1px solid var(--store-line); border-radius: 6px; }
@@ -166,6 +167,7 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
 .form-errors ul { margin-bottom: 0; }
 .order-summary { position: sticky; top: 20px; }
 .summary-row, .summary-total { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--store-line); font-size: 13px; }
+.summary-item-delivery { display: block; margin-top: 3px; color: var(--store-muted); font-size: 11px; }
 .summary-total { border-bottom: 0; font-size: 19px; }
 .order-success { max-width: 650px; margin: 30px auto; text-align: center; }
 .success-mark { display: grid; place-items: center; width: 55px; height: 55px; margin: auto; border-radius: 50%; color: #fff; background: var(--store-green); font-size: 30px; }
@@ -420,9 +422,12 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
 .admin-order-item-sku-line { display: flex; align-items: center; gap: 6px; }
 .admin-order-item-sku { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .admin-order-item-importer { display: block; margin-top: 2px; color: var(--store-muted); font-size: 10px; line-height: 1.25; overflow-wrap: anywhere; }
-.admin-order-item-name { grid-area: name; align-self: center; min-width: 0; padding-top: 0; }
-.admin-order-item-calc { grid-area: calc; align-self: center; white-space: nowrap; padding-top: 0; text-align: right; }
+.admin-order-item-name { grid-area: name; align-self: center; min-width: 0; padding-top: 0; font-size: 14px; }
+.admin-order-item-calc { grid-area: calc; align-self: center; white-space: nowrap; padding-top: 0; text-align: right; font-size: 15px; line-height: 1.45; }
 .admin-order-item-total { font-weight: 700; }
+.admin-order-item-calc-line { display: block; }
+.admin-order-item-delivery-cost { display: block; margin-top: 4px; color: var(--store-muted); font-size: 14px; font-weight: 400; white-space: normal; }
+.admin-order-delivery-total { margin-top: 4px; font-size: 14px; }
 .admin-order-totals { display: inline-block; width: auto; max-width: 100%; margin: 8px 0 0; }
 .admin-order-totals > div { display: flex; align-items: baseline; justify-content: flex-start; gap: 8px; }
 .admin-order-totals > div + div { margin-top: 2px; }
@@ -497,6 +502,18 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
   background: transparent;
 }
 .admin-delivery-control.is-amount select option { color: var(--store-ink); }
+.admin-delivery-input[hidden], .order-status-form[hidden] { display: none; }
+.admin-order-grid .admin-item-delivery-choice {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+  text-align: left;
+  white-space: normal;
+}
+.admin-item-delivery-label { color: var(--store-muted); font-size: 14px; }
+.admin-item-delivery-choice .admin-delivery-control { flex: 0 0 120px; width: 120px; }
+.admin-item-delivery-choice .admin-delivery-control.is-amount { flex: 0 0 140px; width: 140px; }
+.admin-item-delivery-choice .admin-delivery-save-status { flex-basis: 100%; font-size: 12px; }
 .admin-order-type { color: var(--store-accent-dark); }
 .admin-delivery-note { margin: 5px 0 0; color: var(--store-muted); font-size: 11px; line-height: 1.3; }
 .preorder-finalize-form { margin: 22px 0; text-align: left; }
@@ -767,6 +784,7 @@ body:has(.product-image-lightbox[open]) { overflow: hidden; }
 .contact-channel-option { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .contact-channel-option input { width: auto; margin: 0; }
 .success-items { margin: 10px 0 18px; padding-left: 22px; line-height: 1.7; }
+.success-item-delivery { display: block; color: var(--store-muted); font-size: 12px; }
 .masked-contact { display: inline-block; margin: 3px 12px 3px 0; color: var(--store-muted); }
 .confirmation-note { padding: 12px; border-radius: 8px; background: #eef8f2; color: #236b4a; }
 .admin-logout-form { display: inline; margin: 0; }

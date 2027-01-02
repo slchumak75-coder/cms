@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/Unicode.php';
+
 /**
  * Shared product normalization for the PHP/MySQL deployment.
  * Field names intentionally match the Python/SQLite version.
@@ -75,7 +77,7 @@ final class Product
 
     public static function lower(string $value): string
     {
-        return function_exists('mb_strtolower') ? mb_strtolower($value, 'UTF-8') : strtolower($value);
+        return Unicode::casefold($value);
     }
 
     public static function decimal($value): ?float
@@ -208,7 +210,7 @@ final class Product
         $product['stock_state'] = self::stockState($values['stock_note'] ?? '', $values['stock_days'] ?? null);
         $product['source_file'] = $filename;
         $product['source_row'] = $sourceRow;
-        $product['raw_json'] = json_encode($raw, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $product['raw_json'] = json_encode($raw, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
         return $product;
     }
 }

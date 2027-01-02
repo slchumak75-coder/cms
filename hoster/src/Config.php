@@ -38,6 +38,9 @@ final class Config
                 'password' => self::env('CMS_ADMIN_PASSWORD', ''),
                 'password_hash' => self::env('CMS_ADMIN_PASSWORD_HASH', ''),
             ],
+            'security' => [
+                'csrf_enabled' => self::env('CMS_CSRF_ENABLED', '1') !== '0',
+            ],
             'mail' => [
                 'host' => self::env('CMS_SMTP_HOST', ''),
                 'port' => self::env('CMS_SMTP_PORT', '587'),
@@ -98,6 +101,10 @@ final class Config
         $authRequired = getenv('CMS_ADMIN_AUTH_REQUIRED');
         if ($authRequired !== false) {
             $values['admin']['auth_required'] = $authRequired !== '0';
+        }
+        $csrfEnabled = getenv('CMS_CSRF_ENABLED');
+        if ($csrfEnabled !== false) {
+            $values['security']['csrf_enabled'] = $csrfEnabled !== '0';
         }
         self::$values = $values;
         return self::$values;

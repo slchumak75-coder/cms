@@ -74,6 +74,7 @@
       const saveStatus = choice.querySelector('[data-delivery-save-status]');
       const statusSelect = document.querySelector(`select[form="${choice.id}"]`);
       if (!mode || !amount || !control) return;
+      const isItemChoice = choice.classList.contains('admin-item-delivery-choice');
 
       const sync = () => {
         const isFree = mode.value === 'free';
@@ -97,6 +98,14 @@
       let saving = false;
       let queued = false;
       let queuedReload = false;
+      let statusOnly = false;
+      let inputTimer = null;
+      const cancelInputTimer = () => {
+        if (inputTimer) {
+          window.clearTimeout(inputTimer);
+          inputTimer = null;
+        }
+      };
 
       const setSaveStatus = (message, isError = false) => {
         if (!saveStatus) return;
@@ -129,14 +138,24 @@
 
         const currentTotal = currentOrder.querySelector('.admin-order-grand-total');
         const updatedTotal = updatedOrder.querySelector('.admin-order-grand-total');
+        const currentDelivery = currentOrder.querySelector('[data-order-delivery-total]');
+        const updatedDelivery = updatedOrder.querySelector('[data-order-delivery-total]');
         const currentLink = currentOrder.querySelector('.admin-order-link-row input[type="text"]');
         const updatedLink = updatedOrder.querySelector('.admin-order-link-row input[type="text"]');
-        if (!currentTotal || !updatedTotal || Boolean(currentLink) !== Boolean(updatedLink)) {
+        if (!currentTotal || !updatedTotal || !currentDelivery || !updatedDelivery || Boolean(currentLink) !== Boolean(updatedLink)) {
           window.location.reload();
           return;
         }
 
         currentTotal.innerHTML = updatedTotal.innerHTML;
+        currentDelivery.innerHTML = updatedDelivery.innerHTML;
+        const updatedMode = updatedForm.querySelector('[data-delivery-mode]');
+        const updatedAmount = updatedForm.querySelector('[data-delivery-amount]');
+        if (updatedMode && updatedAmount && updatedMode.value === 'free' && Number(amount.value) === 0) {
+          mode.value = 'free';
+          amount.value = '0';
+          sync();
+        }
         const currentSidebar = document.querySelector('.admin-orders-sidebar');
         const updatedSidebar = updatedDocument.querySelector('.admin-orders-sidebar');
         if (currentSidebar && updatedSidebar) currentSidebar.innerHTML = updatedSidebar.innerHTML;
@@ -145,6 +164,11 @@
 
       const send = async reload => {
         const data = new FormData(choice);
+        // A status change must not overwrite independent per-line amounts.
+        // Older clients without this marker keep the legacy behavior.
+        const deliveryUpdate = statusOnly ? '0' : '1';
+        statusOnly = false;
+        data.set('delivery_update', deliveryUpdate);
         // The status select lives in the card header and is associated with
         // this form through its form attribute. Set it explicitly for fetch.
         if (statusSelect) data.set('status', statusSelect.value);
@@ -183,18 +207,49 @@
       };
 
       mode.addEventListener('change', () => {
+        statusOnly = false;
+        cancelInputTimer();
         sync();
-        save();
+        if (mode.value === 'free' || amount.value) {
+          save(!isItemChoice);
+        } else {
+          setSaveStatus('Введите сумму доставки');
+          amount.focus();
+        }
       });
       amount.addEventListener('input', () => {
         if (!amount.hidden) amount.dataset.amountValue = amount.value;
+        if (!isItemChoice) return;
+        cancelInputTimer();
+        inputTimer = window.setTimeout(() => {
+          inputTimer = null;
+          statusOnly = false;
+          save(false);
+        }, 700);
       });
-      amount.addEventListener('change', () => save());
+      amount.addEventListener('change', () => {
+        statusOnly = false;
+        if (isItemChoice) {
+          if (inputTimer) {
+            cancelInputTimer();
+            save(false);
+          }
+        } else if (amount.value !== '') {
+          save(true);
+        } else {
+          setSaveStatus('Введите сумму доставки');
+        }
+      });
       choice.addEventListener('submit', event => {
         event.preventDefault();
+        statusOnly = false;
+        cancelInputTimer();
+        save(!isItemChoice);
+      });
+      if (statusSelect) statusSelect.addEventListener('change', () => {
+        statusOnly = true;
         save(true);
       });
-      if (statusSelect) statusSelect.addEventListener('change', () => save(true));
       sync();
     });
   }

@@ -11,6 +11,7 @@ declare(strict_types=1);
 $root = dirname(__DIR__, 2);
 require __DIR__ . '/../src/CmsException.php';
 require __DIR__ . '/../src/Product.php';
+require __DIR__ . '/../src/Schema.php';
 require __DIR__ . '/../src/ProductRepository.php';
 require __DIR__ . '/../src/XlsxImporter.php';
 
@@ -21,21 +22,7 @@ if (!extension_loaded('pdo_sqlite')) {
 $pdo = new PDO('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-$columns = ['id INTEGER PRIMARY KEY AUTOINCREMENT'];
-foreach (Product::FIELDS as $field) {
-    $columns[] = $field . ' TEXT' . ($field === 'sku' ? ' UNIQUE' : '');
-}
-$columns[] = 'created_at TEXT DEFAULT CURRENT_TIMESTAMP';
-$columns[] = 'updated_at TEXT DEFAULT CURRENT_TIMESTAMP';
-$pdo->exec('CREATE TABLE products (' . implode(', ', $columns) . ')');
-$pdo->exec(
-    'CREATE TABLE imports (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        filename TEXT, supplier TEXT, rows_read INTEGER, valid_rows INTEGER,
-        created_count INTEGER, updated_count INTEGER, skipped_count INTEGER,
-        status TEXT, errors_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )'
-);
+Schema::ensure($pdo);
 
 $files = [
     'ООО_ТД_Комплект_(окончательно).xlsx' => [1650, 31],
@@ -64,6 +51,22 @@ $dateStatement->execute(['ИДФР298135001-07']);
 $excelDate = $dateStatement->fetchColumn();
 if ($excelDate !== '2026-12-23T00:00:00') {
     throw new RuntimeException('Excel date normalization failed: ' . $excelDate);
+}
+$rawStatement = $pdo->prepare('SELECT raw_json FROM products WHERE sku = ?');
+$rawStatement->execute(['ИДФР298135001-07']);
+$dateRaw = json_decode((string)$rawStatement->fetchColumn(), true);
+if (($dateRaw['Срок доставки'] ?? null) !== '2026-12-23T00:00:00') {
+    throw new RuntimeException('raw_json did not preserve the Excel datetime.');
+}
+$rawStatement->execute(['2608P00233']);
+$textRaw = json_decode((string)$rawStatement->fetchColumn(), true);
+if (($textRaw['Минимальное количество'] ?? null) !== ' Минимальный заказ 1 шт.') {
+    throw new RuntimeException('raw_json trimmed an original string.');
+}
+$rawStatement->execute(['КБ-1-1-1']);
+$numberRaw = json_decode((string)$rawStatement->fetchColumn(), true);
+if (($numberRaw['Длина товара'] ?? null) !== 3050 || ($numberRaw['Ширина товара'] ?? null) !== 230) {
+    throw new RuntimeException('raw_json did not preserve numeric cell types.');
 }
 $search = $repository->products(['search' => 'BOSCH', 'page_size' => 2]);
 if ($search['total'] !== 41) {

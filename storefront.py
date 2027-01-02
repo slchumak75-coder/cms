@@ -500,59 +500,93 @@ def _delivery_condition(product: dict) -> dict:
 
 
 def _cart_delivery(items: list[dict]) -> dict:
-    """Calculate one delivery line for the whole cart.
+    """Calculate delivery for each order line, then aggregate the lines.
 
-    Blank and explicitly free fields keep the original no-charge behaviour.
-    Fixed amounts are charged once per order.  If the cart contains unclear
-    terms, different fixed amounts, or an unmet free-from threshold, the
-    customer receives a preorder and the manager must approve the amount.
+    A fixed amount belongs to its product, not to the whole cart.  Thus one
+    line can be free while another has its own paid amount.  Unclear terms and
+    an unmet free-from threshold still require manager approval.
     """
     subtotal = _cart_total(items)
-    conditions = [_delivery_condition(item) for item in items]
-    notes = list(
-        dict.fromkeys(
-            condition["note"]
-            for condition in conditions
-            if condition["note"] and condition["kind"] not in {"none", "free"}
-        )
-    )
-    fixed_amounts = {
-        round(condition["amount"], 2)
-        for condition in conditions
-        if condition["kind"] == "fixed"
-    }
-    pending = any(condition["kind"] in {"manager", "unknown"} for condition in conditions)
-    if len(fixed_amounts) > 1:
-        pending = True
-        notes.append(_cms_text(
-            "common.delivery_multiple", "Несколько сумм доставки требуют согласования"
-        ))
-    thresholds = [
-        condition["threshold"]
-        for condition in conditions
-        if condition["kind"] == "conditional"
-    ]
-    if any(subtotal + 0.000001 < threshold for threshold in thresholds):
-        pending = True
+    calculated_items = []
+    notes = []
+    pending = False
+    cost = 0.0
 
-    if pending:
-        return {
-            "status": "preorder",
-            "subtotal": subtotal,
-            "cost": None,
-            "total": subtotal,
-            "note": " · ".join(notes),
-            "requires_manager": True,
-        }
+    for item in items:
+        condition = _delivery_condition(item)
+        amount = 0.0
+        item_pending = False
+        if condition["kind"] in {"manager", "unknown"}:
+            item_pending = True
+        elif condition["kind"] == "fixed":
+            amount = round(float(condition["amount"]), 2)
+        elif condition["kind"] == "conditional":
+            # The supplier's free-from rule is based on the goods subtotal;
+            # the resulting decision is still stored on this line.
+            if subtotal + 0.000001 < float(condition["threshold"]):
+                item_pending = True
 
-    cost = next(iter(fixed_amounts)) if fixed_amounts else 0.0
+        calculated = dict(item)
+        calculated["delivery_amount"] = None if item_pending else amount
+        calculated["delivery_note"] = condition["note"]
+        calculated["delivery_pending"] = item_pending
+        calculated["delivery_condition"] = condition
+        calculated_items.append(calculated)
+
+        if item_pending:
+            pending = True
+        else:
+            cost += amount
+        note = condition["note"]
+        if (
+            note
+            and condition["kind"] not in {"none", "free"}
+            and note not in notes
+        ):
+            notes.append(note)
+
+    cost = round(cost, 2)
     return {
-        "status": "order",
+        "status": "preorder" if pending else "order",
         "subtotal": subtotal,
-        "cost": round(cost, 2),
-        "total": round(subtotal + cost, 2),
+        "cost": None if pending else cost,
+        "total": subtotal if pending else round(subtotal + cost, 2),
         "note": " · ".join(notes),
-        "requires_manager": False,
+        "requires_manager": pending,
+        "items": calculated_items,
+    }
+
+
+def _stored_delivery(items: list[dict], subtotal: float) -> dict:
+    """Aggregate delivery snapshots, never a single order-level charge."""
+    pending = False
+    cost = 0.0
+    notes = []
+    for item in items:
+        if "delivery_amount" in item:
+            amount = item["delivery_amount"]
+        elif "delivery_cost" in item:
+            amount = item["delivery_cost"]
+        else:
+            # Rows created by older integrations had no delivery snapshot.
+            amount = 0.0
+        note = str(item.get("delivery_note") or "").strip()
+        if (
+            note
+            and not note.casefold().startswith("бесплатн")
+            and note not in notes
+        ):
+            notes.append(note)
+        if amount is None or amount == "":
+            pending = True
+            continue
+        cost += float(amount)
+    cost = round(cost, 2)
+    return {
+        "pending": pending,
+        "cost": None if pending else cost,
+        "total": subtotal if pending else round(subtotal + cost, 2),
+        "note": " · ".join(notes),
     }
 
 
@@ -1081,6 +1115,7 @@ def _order_product_id(item: dict) -> int | None:
 def cart():
     items = _cart_items()
     delivery = _cart_delivery(items)
+    items = delivery["items"]
     return _store_page(
         "store/cart.html",
         items=items,
@@ -1239,6 +1274,7 @@ def _checkout_context(
     delivery: dict | None = None,
 ):
     delivery = delivery or _cart_delivery(items)
+    items = delivery["items"]
     form = form or {}
     selected_channels = form.get("contact_channels")
     if selected_channels is None:
@@ -1275,6 +1311,7 @@ def place_order():
     points = _pickup_points()
     form = _checkout_form_data()
     delivery = _cart_delivery(items)
+    items = delivery["items"]
     errors: list[str] = []
     if _request_price_type() != "retail" and any(
         not item.get("price_available", True) for item in items
@@ -1329,8 +1366,9 @@ def place_order():
             for item in items:
                 db.execute(
                     """INSERT INTO order_items
-                       (order_id, product_id, sku, name, quantity, unit_price, line_total)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                       (order_id, product_id, sku, name, quantity, unit_price, line_total,
+                        delivery_cost, delivery_note)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         order_id,
                         _order_product_id(item),
@@ -1339,6 +1377,8 @@ def place_order():
                         item["quantity"],
                         item["unit_price"],
                         item["line_total"],
+                        item["delivery_amount"],
+                        item["delivery_note"],
                     ),
                 )
     except Exception:
@@ -1390,28 +1430,14 @@ def _order_success_page(
     order_row = _customer_order_row(order_id)
     if order_row is None:
         abort(404)
-    items = [
-        dict(item)
-        for item in rows(
-            "SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (order_id,)
-        )
-    ]
+    order = _order_with_items(order_row)
+    items = order["items"]
     points = _pickup_points()
-    order = dict(order_row)
-    order["payment_method_label"] = _payment_method_label(order.get("payment_method"))
     order["pickup_code"] = next(
         (point["code"] for point in points if point["id"] == order["pickup_point_id"]),
         "",
     )
-    order["items_total"] = round(sum(item["line_total"] for item in items), 2)
-    if order["order_type"] == "preorder" and order["delivery_cost"] is not None:
-        order["total"] = round(order["items_total"] + order["delivery_cost"], 2)
-    channels, details = _order_contacts(order)
-    order["contact_channels"] = channels
-    order["contact_details"] = details
-    order["masked_contacts"] = {
-        channel: _mask_contact(details.get(channel, "")) for channel in channels
-    }
+    channels = order["contact_channels"]
     form = form or {}
     selected_channels = (
         form.get("contact_channels") if form.get("_channels_supplied") else channels
@@ -1558,26 +1584,20 @@ def finalize_preorder(order_id: int):
         ), 409
     if order["order_type"] != "preorder":
         abort(404)
-    if order["delivery_cost"] is None:
+    order_with_items = _order_with_items(order)
+    if order_with_items["delivery_pending"] or order_with_items["delivery_cost"] is None:
         return _order_success_page(
             order_id, errors=["Стоимость доставки ещё не согласована менеджером."]
         ), 400
 
-    items = [
-        dict(item)
-        for item in rows(
-            "SELECT * FROM order_items WHERE order_id = ? ORDER BY id", (order_id,)
-        )
-    ]
+    items = order_with_items["items"]
     points = _pickup_points()
     form = _prepare_saved_order_form(_checkout_form_data(), order, points)
     point, errors = _validate_checkout_form(form, points)
     if errors:
         return _order_success_page(order_id, form=form, errors=errors), 400
 
-    total = round(
-        sum(item["line_total"] for item in items) + float(order["delivery_cost"]), 2
-    )
+    total = order_with_items["total"]
     values = _confirmation_values(order, point, form)
     with db:
         cursor = db.execute(
@@ -1696,13 +1716,47 @@ def _order_with_items(row, include_importer: bool = False) -> dict:
             "SELECT * FROM order_items WHERE order_id = ? ORDER BY id",
             (order["id"],),
         )
-    order["items"] = [dict(item) for item in item_rows]
-    order["items_total"] = round(sum(item["line_total"] for item in order["items"]), 2)
-    order["delivery_pending"] = (
-        order["order_type"] == "preorder" and order["delivery_cost"] is None
+    order["items"] = []
+    legacy_delivery_cost = order.get("delivery_cost")
+    legacy_order_type = order.get("order_type")
+    for index, item_row in enumerate(item_rows):
+        item = dict(item_row)
+        # Some older fixtures/integrations inserted an item without a line
+        # snapshot.  Inherit the old order amount only for that legacy shape;
+        # a genuinely pending preorder has a NULL order amount and stays pending.
+        if item.get("delivery_cost") is None and (
+            legacy_delivery_cost is not None or legacy_order_type == "order"
+        ):
+            item["delivery_cost"] = (
+                (legacy_delivery_cost if legacy_delivery_cost is not None else 0.0)
+                if index == 0
+                else 0.0
+            )
+        # Keep both names: the database column is delivery_cost, while the
+        # templates and API use delivery_amount for a numeric line snapshot.
+        item["delivery_amount"] = item.get("delivery_cost")
+        item["delivery_note"] = str(item.get("delivery_note") or "")
+        item["delivery_pending"] = (
+            item["delivery_amount"] is None or item["delivery_amount"] == ""
+        )
+        order["items"].append(item)
+    order["items_total"] = round(
+        sum(float(item["line_total"] or 0) for item in order["items"]), 2
     )
+    if order["items"]:
+        stored_delivery = _stored_delivery(order["items"], order["items_total"])
+        order["delivery_cost"] = stored_delivery["cost"]
+        order["delivery_note"] = stored_delivery["note"]
+        order["total"] = stored_delivery["total"]
+        order["delivery_pending"] = stored_delivery["pending"]
+    else:
+        # Do not erase totals on old orders which have no item rows.
+        order["delivery_pending"] = (
+            legacy_order_type == "preorder" and legacy_delivery_cost is None
+        )
     order["can_finalize"] = (
-        order["order_type"] == "preorder"
+        legacy_order_type == "preorder"
+        and not order["delivery_pending"]
         and order["delivery_cost"] is not None
         and not order.get("confirmed_at")
     )
@@ -1893,29 +1947,122 @@ def update_order_status(order_id: int):
     order = db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
     if order is None:
         abort(404)
+    status_supplied = bool(request.form.get("status"))
     status = request.form.get("status") or order["status"]
     if status not in ORDER_STATUSES:
         abort(400)
 
-    delivery_raw = request.form.get("delivery_cost")
-    if delivery_raw is None:
-        delivery_cost = order["delivery_cost"]
-    elif not delivery_raw.strip():
-        delivery_cost = None if order["order_type"] == "preorder" else 0.0
-    else:
-        delivery_cost = _parse_price(delivery_raw.strip())
-        if delivery_cost is None:
-            abort(400)
-    items_total = db.execute(
-        "SELECT COALESCE(SUM(line_total), 0) FROM order_items WHERE order_id = ?",
-        (order_id,),
-    ).fetchone()[0]
-    total = round(items_total + float(delivery_cost or 0), 2)
-    db.execute(
-        """UPDATE orders SET status = ?, delivery_cost = ?, total = ?,
-           updated_at = CURRENT_TIMESTAMP WHERE id = ?""",
-        (status, delivery_cost, total, order_id),
+    # New forms use delivery_mode[item_id] / delivery_cost[item_id].  The
+    # original single-field form remains supported for old bookmarks and API
+    # clients.  delivery_update=0 lets the current JS change only the status.
+    item_delivery = any(
+        key.startswith("delivery_mode[") or key.startswith("delivery_cost[")
+        for key in request.form.keys()
     )
+    legacy_delivery = not item_delivery and (
+        "delivery_cost" in request.form or "delivery_mode" in request.form
+    )
+    if request.form.get("delivery_update") == "0":
+        legacy_delivery = False
+    order_with_items = _order_with_items(order)
+    items = order_with_items["items"]
+
+    if item_delivery:
+        for item in items:
+            item_id = item["id"]
+            mode_key = f"delivery_mode[{item_id}]"
+            cost_key = f"delivery_cost[{item_id}]"
+            has_mode = mode_key in request.form
+            has_cost = cost_key in request.form
+            if not has_mode and not has_cost:
+                continue
+            mode = request.form.get(mode_key) if has_mode else "amount"
+            current_amount = item.get("delivery_amount")
+            if mode == "free":
+                amount = 0.0
+            else:
+                if has_cost:
+                    raw = request.form.get(cost_key, "")
+                else:
+                    raw = "" if current_amount is None else str(current_amount)
+                if not raw.strip():
+                    amount = None
+                else:
+                    amount = _parse_price(raw.strip())
+                    if amount is None:
+                        abort(400)
+            item["delivery_amount"] = amount
+            item["delivery_pending"] = amount is None
+    elif legacy_delivery:
+        # Backward compatibility for the old order-level form.  It approves
+        # unresolved lines without erasing an already known amount on another
+        # product.  With no pending lines it changes only the first line, which
+        # also preserves the old single-item behavior.
+        mode = request.form.get("delivery_mode") or ""
+        raw = request.form.get("delivery_cost")
+        if mode == "free":
+            legacy_amount = 0.0
+        elif raw is None or not raw.strip():
+            legacy_amount = None if order["order_type"] == "preorder" else 0.0
+        else:
+            legacy_amount = _parse_price(raw.strip())
+            if legacy_amount is None:
+                abort(400)
+        pending_items = [
+            item
+            for item in items
+            if item.get("delivery_amount") is None
+            or item.get("delivery_amount") == ""
+        ]
+        targets = pending_items or items[:1]
+        for item in targets:
+            item["delivery_amount"] = legacy_amount
+            item["delivery_pending"] = legacy_amount is None
+
+    items_total = round(
+        sum(float(item["line_total"] or 0) for item in items), 2
+    )
+    if items:
+        stored = _stored_delivery(items, items_total)
+        pending = stored["pending"]
+        delivery_cost = stored["cost"]
+        delivery_note = stored["note"]
+        total = stored["total"]
+    elif legacy_delivery:
+        # Keep the old endpoint useful for an order with no item rows.
+        pending = legacy_amount is None
+        delivery_cost = legacy_amount
+        delivery_note = order["delivery_note"]
+        total = round(float(legacy_amount or 0), 2)
+    else:
+        pending = order_with_items["delivery_pending"]
+        delivery_cost = order["delivery_cost"]
+        delivery_note = order["delivery_note"]
+        total = order["total"]
+
+    order_type = "preorder" if pending else order["order_type"]
+    if pending and not status_supplied and order["order_type"] == "order":
+        status = "preorder"
+
+    with db:
+        if item_delivery or legacy_delivery:
+            for item in items:
+                db.execute(
+                    "UPDATE order_items SET delivery_cost = ?, delivery_note = ? "
+                    "WHERE id = ? AND order_id = ?",
+                    (
+                        item.get("delivery_amount"),
+                        str(item.get("delivery_note") or ""),
+                        item["id"],
+                        order_id,
+                    ),
+                )
+        db.execute(
+            """UPDATE orders SET status = ?, order_type = ?, delivery_cost = ?,
+               delivery_note = ?, total = ?, updated_at = CURRENT_TIMESTAMP
+               WHERE id = ?""",
+            (status, order_type, delivery_cost, delivery_note, total, order_id),
+        )
     db.commit()
     return redirect(url_for("admin.orders"))
 

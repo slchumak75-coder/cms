@@ -44,6 +44,18 @@ $order = $shop->orderWithItems($created['id']);
 if ($order['status'] !== 'new' || (float)$order['total'] !== 35.0 || count($order['items']) !== 2) {
     throw new RuntimeException('Ordinary order totals/items are incorrect: ' . json_encode($order));
 }
+if ((float)$order['items'][0]['delivery_amount'] !== 0.0 || (float)$order['items'][1]['delivery_amount'] !== 5.0 || (float)$order['delivery_cost'] !== 5.0) {
+    throw new RuntimeException('Delivery was not stored independently for each item: ' . json_encode($order['items']));
+}
+$itemIds = array_column($order['items'], 'id');
+$shop->updateOrder($created['id'], [
+    'delivery_mode' => [$itemIds[0] => 'free', $itemIds[1] => 'amount'],
+    'delivery_cost' => [$itemIds[0] => '0', $itemIds[1] => '7.25'],
+]);
+$order = $shop->orderWithItems($created['id']);
+if ((float)$order['items'][0]['delivery_amount'] !== 0.0 || (float)$order['items'][1]['delivery_amount'] !== 7.25 || (float)$order['total'] !== 37.25) {
+    throw new RuntimeException('Per-item delivery update did not recalculate the order: ' . json_encode($order));
+}
 $shop->authorizedOrder($created['id'], $created['token']);
 try {
     $shop->authorizedOrder($created['id'], 'wrong-token');
@@ -74,8 +86,16 @@ $differentFixed = $shop->delivery([
     ['line_total' => 1.0, 'delivery_cost' => '5.50'],
     ['line_total' => 1.0, 'delivery_cost' => '5.75'],
 ]);
-if ($differentFixed['status'] !== 'preorder') {
-    throw new RuntimeException('Different fractional delivery amounts were not detected.');
+if ($differentFixed['status'] !== 'order' || (float)$differentFixed['cost'] !== 11.25 || (float)$differentFixed['items'][0]['delivery_amount'] !== 5.50 || (float)$differentFixed['items'][1]['delivery_amount'] !== 5.75) {
+    throw new RuntimeException('Different fixed delivery amounts were not calculated per item.');
+}
+$mixedPending = $shop->delivery([
+    ['line_total' => 10.0, 'delivery_cost' => 'Бесплатно'],
+    ['line_total' => 20.0, 'delivery_cost' => '5'],
+    ['line_total' => 12.0, 'delivery_cost' => 'уточните у менеджера'],
+]);
+if ($mixedPending['status'] !== 'preorder' || $mixedPending['cost'] !== null || (float)$mixedPending['total'] !== 42.0 || (float)$mixedPending['items'][0]['delivery_amount'] !== 0.0 || (float)$mixedPending['items'][1]['delivery_amount'] !== 5.0 || $mixedPending['items'][2]['delivery_amount'] !== null) {
+    throw new RuntimeException('A pending line changed the independent delivery of other lines.');
 }
 
 // A manager-controlled delivery condition creates a preorder.
@@ -96,7 +116,7 @@ if ($preorderRow['order_type'] !== 'preorder' || $preorderRow['delivery_cost'] !
 $shop->updateOrder($preorder['id'], ['status' => 'new', 'delivery_mode' => 'amount', 'delivery_cost' => '7.50']);
 $preorderRow = $shop->orderWithItems($preorder['id']);
 if (!$preorderRow['can_finalize'] || (float)$preorderRow['total'] !== 31.5) {
-    throw new RuntimeException('Approved preorder is not finalizable or total is wrong.');
+    throw new RuntimeException('Approved preorder is not finalizable or total is wrong: ' . json_encode($preorderRow));
 }
 $shop->finalizeOrder($preorder['id'], [
     'customer_name' => 'Тест Предзаказ', 'customer_phone' => '+375 29 123-45-67',

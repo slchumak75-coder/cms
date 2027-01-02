@@ -19,6 +19,7 @@
       <a href="{{ url_for('store.product', product_id=item.id) }}"><strong>{{ item.name }}</strong></a>
       <span>{{ t('cart.sku_prefix') }} {{ item.sku }}</span>
       <span>{% if item.price_available %}{{ '%.2f'|format(item.unit_price) }} {{ t('common.currency') }} / {{ t('common.unit') }}{% if item.price_fallback %} ({{ t('common.retail') }}){% endif %}{% else %}{{ t('common.price_request') }}{% endif %}</span>
+      <span class="cart-item-delivery">Доставка: {% if item.delivery_amount is none %}{{ t('common.delivery_pending_short') }}{% else %}{{ '%.2f'|format(item.delivery_amount) }} {{ t('common.currency') }}{% if item.delivery_amount == 0 %} (бесплатно){% endif %}{% endif %}</span>
     </div>
     <form class="cart-quantity" method="post" action="{{ url_for('store.change_cart', product_id=item.id) }}">
       {{ csrf_field() }}

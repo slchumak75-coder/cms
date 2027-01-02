@@ -21,7 +21,7 @@
   <div class="success-details">
     <h2>{{ t('success.order_composition') }}</h2>
     <ul class="success-items">
-      {% for item in items %}<li>{{ item.name }} · {{ item.quantity }} × {{ '%.2f'|format(item.unit_price) }} {{ t('common.currency') }} = <strong>{{ '%.2f'|format(item.line_total) }} {{ t('common.currency') }}</strong></li>{% endfor %}
+      {% for item in items %}<li>{{ item.name }} · {{ item.quantity }} × {{ '%.2f'|format(item.unit_price) }} {{ t('common.currency') }} = <strong>{{ '%.2f'|format(item.line_total) }} {{ t('common.currency') }}</strong><span class="success-item-delivery">Доставка: {% if item.delivery_amount is none %}{{ t('success.delivery_pending') }}{% else %}{{ '%.2f'|format(item.delivery_amount) }} {{ t('common.currency') }}{% if item.delivery_amount == 0 %} (бесплатно){% endif %}{% endif %}</span></li>{% endfor %}
     </ul>
     {% if order.order_type == 'preorder' %}<p><strong>{{ t('success.items_label') }}</strong> {{ '%.2f'|format(order.items_total) }} {{ t('common.currency') }}</p>{% endif %}
     <p><strong>{{ t('success.delivery_label') }}</strong> {% if order.delivery_cost is none %}{{ t('success.delivery_pending') }}{% elif order.delivery_cost == 0 %}{{ t('common.free') }}{% else %}{{ '%.2f'|format(order.delivery_cost) }} {{ t('common.currency') }}{% endif %}</p>

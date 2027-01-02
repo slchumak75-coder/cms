@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/SiteCatalog.php';
+
 final class ProductRepository
 {
     private PDO $pdo;
@@ -37,8 +39,14 @@ final class ProductRepository
 
     public function serializeProduct(array $row): array
     {
-        $raw = json_decode((string)($row['raw_json'] ?? '{}'), true);
-        $row['raw_json'] = is_array($raw) ? $raw : [];
+        $rawText = trim((string)($row['raw_json'] ?? '{}'));
+        if ($rawText === '') {
+            $rawText = '{}';
+        }
+        $raw = json_decode($rawText);
+        // Keep JSON objects as objects (including an empty {}), while JSON
+        // arrays remain arrays. This matches json.loads() in the Python API.
+        $row['raw_json'] = json_last_error() === JSON_ERROR_NONE ? $raw : (object)[];
         $row['stock_label'] = self::STOCK_LABELS[$row['stock_state'] ?? 'unknown'] ?? 'Не указано';
         foreach (Product::PRICE_FIELDS as $field) {
             if (array_key_exists($field, $row) && $row[$field] !== null) {
@@ -58,7 +66,7 @@ final class ProductRepository
         $errors = json_decode((string)($row['errors_json'] ?? '[]'), true);
         unset($row['errors_json']);
         $row['errors'] = is_array($errors) ? $errors : [];
-        foreach (['id', 'rows_read', 'valid_rows', 'created_count', 'updated_count', 'skipped_count'] as $field) {
+        foreach (['id', 'rows_read', 'valid_rows', 'created_count', 'updated_count', 'skipped_count', 'products_linked'] as $field) {
             if (isset($row[$field])) {
                 $row[$field] = (int)$row[$field];
             }
@@ -108,10 +116,13 @@ final class ProductRepository
         ];
     }
 
-    private function namedCounts(string $column, int $limit): array
+    private function namedCounts(string $column, int $limit, string $table = 'products'): array
     {
-        // $column is selected only from the fixed calls above.
-        $sql = "SELECT {$column} AS name, COUNT(*) AS count FROM products WHERE {$column} <> '' GROUP BY {$column} ORDER BY count DESC, {$column} ASC";
+        // $column and $table are selected only from fixed internal calls.
+        // SQLite uses NOCASE for the same ordering as the Python version;
+        // MySQL's configured collation already provides case-insensitive order.
+        $collation = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? ' COLLATE NOCASE' : '';
+        $sql = "SELECT {$column} AS name, COUNT(*) AS count FROM {$table} WHERE {$column} <> '' GROUP BY {$column} ORDER BY count DESC, {$column}{$collation} ASC";
         if ($limit > 0) {
             $sql .= ' LIMIT ' . $limit;
         }
@@ -122,27 +133,38 @@ final class ProductRepository
         return $result;
     }
 
-    public function facets(): array
+    public function facets(bool $siteOnly = false): array
     {
+        $table = $siteOnly ? 'site_products' : 'products';
         return [
-            'categories' => $this->namedCounts('category', 0),
-            'subcategories' => $this->namedCounts('subcategory', 0),
-            'suppliers' => $this->namedCounts('supplier', 0),
-            'brands' => $this->namedCounts('brand', 0),
+            'categories' => $this->namedCounts('category', 0, $table),
+            'subcategories' => $this->namedCounts('subcategory', 0, $table),
+            'suppliers' => $this->namedCounts('supplier', 0, $table),
+            'brands' => $this->namedCounts('brand', 0, $table),
         ];
     }
 
-    public function products(array $query, bool $paginate = true): array
+    public function products(array $query, bool $paginate = true, string $source = 'products'): array
     {
+        if (!in_array($source, ['products', 'site_products'], true)) {
+            throw new InvalidArgumentException('Unknown product source');
+        }
+        $driver = (string)$this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $fold = $driver === 'sqlite' ? 'CASEFOLD' : 'LOWER';
         $clauses = [];
         $params = [];
         $search = trim((string)($query['search'] ?? ''));
         $terms = $search !== '' ? preg_split('/\s+/u', $search) : [];
         foreach ($terms ?: [] as $term) {
-            $clauses[] = '(name LIKE ? OR sku LIKE ? OR brand LIKE ? OR category LIKE ? OR description LIKE ? OR characteristics LIKE ?)';
-            $like = '%' . $term . '%';
+            $folded = Product::lower($term);
+            $clauses[] = '(instr(' . $fold . '(COALESCE(name, \'\')), ?) > 0 OR ' .
+                'instr(' . $fold . '(COALESCE(sku, \'\')), ?) > 0 OR ' .
+                'instr(' . $fold . '(COALESCE(brand, \'\')), ?) > 0 OR ' .
+                'instr(' . $fold . '(COALESCE(category, \'\')), ?) > 0 OR ' .
+                'instr(' . $fold . '(COALESCE(description, \'\')), ?) > 0 OR ' .
+                'instr(' . $fold . '(COALESCE(characteristics, \'\')), ?) > 0)';
             for ($i = 0; $i < 6; $i++) {
-                $params[] = $like;
+                $params[] = $folded;
             }
         }
         $filters = [
@@ -155,28 +177,38 @@ final class ProductRepository
         foreach ($filters as $argument => $column) {
             $value = trim((string)($query[$argument] ?? ''));
             if ($value !== '') {
-                $clauses[] = $column . ' = ?';
+                $clauses[] = $fold . '(COALESCE(' . $column . ', \'\')) = ' . $fold . '(?)';
                 $params[] = $value;
             }
         }
         $where = $clauses ? ' WHERE ' . implode(' AND ', $clauses) : '';
-        $countStatement = $this->pdo->prepare('SELECT COUNT(*) FROM products' . $where);
+        $countStatement = $this->pdo->prepare('SELECT COUNT(*) FROM ' . $source . $where);
         $countStatement->execute($params);
         $total = (int)$countStatement->fetchColumn();
 
         $sort = (string)($query['sort'] ?? 'updated_at_desc');
-        $order = self::SORT_OPTIONS[$sort] ?? self::SORT_OPTIONS['updated_at_desc'];
-        $sql = 'SELECT * FROM products' . $where . ' ORDER BY ' . $order;
+        $sortOptions = self::SORT_OPTIONS;
+        if ($driver === 'sqlite') {
+            $sortOptions['name_asc'] = 'name COLLATE NOCASE ASC, id ASC';
+            $sortOptions['name_desc'] = 'name COLLATE NOCASE DESC, id DESC';
+            $sortOptions['sku_asc'] = 'sku COLLATE NOCASE ASC, id ASC';
+            $sortOptions['category_asc'] = 'category COLLATE NOCASE ASC, name COLLATE NOCASE ASC, id ASC';
+        }
+        $order = $sortOptions[$sort] ?? $sortOptions['updated_at_desc'];
+        $columns = array_merge(['id'], Product::FIELDS, ['created_at', 'updated_at']);
+        if ($source === 'site_products') {
+            $columns[] = 'published_at';
+        }
+        $sql = 'SELECT ' . implode(', ', $columns) . ' FROM ' . $source . $where . ' ORDER BY ' . $order;
         $page = 1;
         $pageSize = 25;
         $pages = 1;
         if ($paginate) {
-            $page = max(1, (int)($query['page'] ?? 1));
-            $pageSize = min(100, max(1, (int)($query['page_size'] ?? 25)));
+            $page = max(1, $this->integerArgument($query['page'] ?? 1, 1));
+            $pageSize = min(100, max(1, $this->integerArgument($query['page_size'] ?? 25, 25)));
             $pages = max(1, (int)ceil($total / $pageSize));
             $page = min($page, $pages);
             $offset = ($page - 1) * $pageSize;
-            // Both values are validated integers, never request strings.
             $sql .= ' LIMIT ' . $pageSize . ' OFFSET ' . $offset;
         } else {
             $sql .= ' LIMIT ' . $this->maxProducts;
@@ -193,6 +225,20 @@ final class ProductRepository
         ];
     }
 
+    private function integerArgument($value, int $default): int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_float($value) || is_bool($value)) {
+            return (int)$value;
+        }
+        if (is_string($value) && preg_match('/^\s*[+-]?\d+\s*$/u', $value)) {
+            return (int)$value;
+        }
+        return $default;
+    }
+
     public function find(int $id): ?array
     {
         $statement = $this->pdo->prepare('SELECT * FROM products WHERE id = ?');
@@ -205,7 +251,7 @@ final class ProductRepository
     {
         $product = Product::normalize($data);
         if (trim((string)$product['sku']) === '' || trim((string)$product['name']) === '') {
-            throw new CmsException('Артикул и наименование обязательны.');
+            throw new CmsException('Артикул и наименование обязательны');
         }
         if ($this->count() >= $this->maxProducts) {
             throw new CmsException('Достигнут лимит ' . $this->maxProducts . ' товаров.', 409);
@@ -213,20 +259,38 @@ final class ProductRepository
         $check = $this->pdo->prepare('SELECT id FROM products WHERE sku = ?');
         $check->execute([$product['sku']]);
         if ($check->fetch()) {
-            throw new CmsException('Товар с таким артикулом уже существует.', 409);
+            throw new CmsException('Товар с таким артикулом уже существует', 409);
         }
         $fields = Product::FIELDS;
         $sql = 'INSERT INTO products (' . implode(', ', $fields) . ') VALUES (' . implode(', ', array_fill(0, count($fields), '?')) . ')';
-        $statement = $this->pdo->prepare($sql);
-        $statement->execute(array_map(static fn($field) => $product[$field] ?? null, $fields));
-        return $this->find((int)$this->pdo->lastInsertId());
+        $ownsTransaction = !$this->pdo->inTransaction();
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $statement = $this->pdo->prepare($sql);
+            $statement->execute(array_map(static fn($field) => $product[$field] ?? null, $fields));
+            $productId = (int)$this->pdo->lastInsertId();
+            // Direct CRUD is synchronized only in auto mode, exactly like
+            // sync_product_to_site() in the Python application.
+            (new SiteCatalog($this->pdo))->syncManualProduct($productId);
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $error) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
+        return $this->find($productId);
     }
 
     public function update(int $id, array $data): ?array
     {
         $existing = $this->find($id);
         if ($existing === null) {
-            throw new CmsException('Товар не найден.', 404);
+            throw new CmsException('Товар не найден', 404);
         }
         $normalized = Product::normalize($data, true);
         // find() decodes raw_json for the API; restore its database representation
@@ -242,21 +306,55 @@ final class ProductRepository
         $duplicate = $this->pdo->prepare('SELECT id FROM products WHERE sku = ? AND id <> ?');
         $duplicate->execute([$merged['sku'], $id]);
         if ($duplicate->fetch()) {
-            throw new CmsException('Товар с таким артикулом уже существует.', 409);
+            throw new CmsException('Товар с таким артикулом уже существует', 409);
         }
         $assignments = implode(', ', array_map(static fn($field) => $field . ' = ?', Product::FIELDS));
-        $statement = $this->pdo->prepare('UPDATE products SET ' . $assignments . ', updated_at = CURRENT_TIMESTAMP WHERE id = ?');
         $values = array_map(static fn($field) => $merged[$field] ?? null, Product::FIELDS);
         $values[] = $id;
-        $statement->execute($values);
+        $ownsTransaction = !$this->pdo->inTransaction();
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $statement = $this->pdo->prepare('UPDATE products SET ' . $assignments . ', updated_at = CURRENT_TIMESTAMP WHERE id = ?');
+            $statement->execute($values);
+            // In review mode the public snapshot changes only on publish.
+            (new SiteCatalog($this->pdo))->syncManualProduct($id);
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
+        } catch (Throwable $error) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
         return $this->find($id);
     }
 
     public function delete(int $id): bool
     {
-        $statement = $this->pdo->prepare('DELETE FROM products WHERE id = ?');
-        $statement->execute([$id]);
-        return $statement->rowCount() > 0;
+        $ownsTransaction = !$this->pdo->inTransaction();
+        if ($ownsTransaction) {
+            $this->pdo->beginTransaction();
+        }
+        try {
+            $statement = $this->pdo->prepare('DELETE FROM products WHERE id = ?');
+            $statement->execute([$id]);
+            $deleted = $statement->rowCount() > 0;
+            if ($deleted) {
+                (new SiteCatalog($this->pdo))->deleteSiteProduct($id);
+            }
+            if ($ownsTransaction) {
+                $this->pdo->commit();
+            }
+            return $deleted;
+        } catch (Throwable $error) {
+            if ($ownsTransaction && $this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $error;
+        }
     }
 
     public function imports(): array

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Заказы — CMS</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='store.css', v='store-ui-73') }}">
-  <script src="{{ url_for('static', filename='orders.js', v='orders-5') }}" defer></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='store.css', v='store-ui-73.4') }}">
+  <script src="{{ url_for('static', filename='orders.js', v='orders-5.3') }}" defer></script>
 </head>
 <body class="admin-orders-page">
   {% macro copy_icon() -%}
@@ -116,9 +116,9 @@
           <div class="admin-order-totals">
             {% set delivery_is_free = order.delivery_cost is not none and order.delivery_cost == 0 %}
             {% set delivery_amount = order.delivery_cost if order.delivery_cost is not none and order.delivery_cost > 0 else '' %}
-            <form id="order-status-form-{{ order.id }}" method="post" action="{{ url_for('admin.update_order_status', order_id=order.id) }}" class="order-status-form admin-delivery-choice" data-delivery-choice>
+            <form id="order-status-form-{{ order.id }}" method="post" action="{{ url_for('admin.update_order_status', order_id=order.id) }}" class="order-status-form admin-delivery-choice" data-delivery-choice hidden>
               {{ admin_csrf_field() }}
-              <div class="admin-delivery-input">
+              <div class="admin-delivery-input" hidden>
                 <strong>Доставка:</strong>
                 <span class="admin-delivery-control{% if not delivery_is_free %} is-amount{% endif %}">
                   <select data-delivery-mode aria-label="Тип доставки">
@@ -130,6 +130,7 @@
               </div>
               <span class="admin-delivery-save-status" data-delivery-save-status role="status" aria-live="polite"></span>
             </form>
+            <div class="admin-order-delivery-total" data-order-delivery-total title="Сумма доставки по всем позициям"><strong>Доставка:</strong> {% if order.delivery_cost is none %}согласуется с менеджером{% elif order.delivery_cost == 0 %}<strong>Бесплатно</strong>{% else %}<strong>{{ '%.2f'|format(order.delivery_cost) }} BYN</strong>{% endif %}</div>
             <div class="admin-order-grand-total"><strong>Итого:</strong> <strong>{{ '%.2f'|format(order.total) }} BYN</strong></div>
           </div>
         </section>
@@ -155,7 +156,24 @@
           </div>
           {% endif %}
           <span class="admin-order-item-name">{{ item.name }}</span>
-          <span class="admin-order-item-calc">· {{ item.quantity }} × {{ '%.2f'|format(item.unit_price) }} BYN = <strong class="admin-order-item-total">{{ '%.2f'|format(item.line_total) }} BYN</strong></span>
+          <div class="admin-order-item-calc">
+            <span class="admin-order-item-calc-line">· {{ item.quantity }} × {{ '%.2f'|format(item.unit_price) }} BYN = <strong class="admin-order-item-total">{{ '%.2f'|format(item.line_total) }} BYN</strong></span>
+            {% set item_delivery_free = item.delivery_amount is not none and item.delivery_amount == 0 %}
+            {% set item_delivery_amount = item.delivery_amount if item.delivery_amount is not none and item.delivery_amount > 0 else '' %}
+            {% if item_delivery_free %}
+            <span class="admin-order-item-delivery-cost admin-item-delivery-free">Доставка: <strong>Бесплатно</strong></span>
+            {% else %}
+            <form id="order-item-delivery-form-{{ order.id }}-{{ item.id }}" method="post" action="{{ url_for('admin.update_order_status', order_id=order.id) }}" class="admin-delivery-choice admin-item-delivery-choice" data-delivery-choice>
+              {{ admin_csrf_field() }}
+              <input type="hidden" name="delivery_mode[{{ item.id }}]" value="amount" data-delivery-mode>
+              <span class="admin-item-delivery-label">Доставка:</span>
+              <span class="admin-delivery-control is-amount">
+                <input type="number" name="delivery_cost[{{ item.id }}]" min="0" step="0.01" value="{% if item_delivery_amount != '' %}{{ '%.2f'|format(item_delivery_amount) }}{% endif %}" placeholder="сумма, BYN" aria-label="Сумма доставки для {{ item.name }}, BYN" data-delivery-amount data-amount-value="{{ item_delivery_amount }}">
+              </span>
+              <span class="admin-delivery-save-status" data-delivery-save-status role="status" aria-live="polite"></span>
+            </form>
+            {% endif %}
+          </div>
         </li>
         {% endfor %}
       </ul>

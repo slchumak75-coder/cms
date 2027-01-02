@@ -177,6 +177,36 @@ class CmsTestCase(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/api/products/{product_id}").status_code, 200)
         self.assertEqual(self.client.get(f"/api/products/{product_id}").status_code, 404)
 
+    def test_pickup_seed_preserves_natural_autoincrement(self):
+        database = self.app.config["DATABASE"]
+        with self.app.app_context():
+            db = get_db()
+            db.execute("UPDATE sqlite_sequence SET seq = 100 WHERE name = 'pickup_points'")
+            db.commit()
+
+        restarted = create_app({"TESTING": True, "DATABASE": database})
+        with restarted.app_context():
+            self.assertEqual(
+                scalar("SELECT seq FROM sqlite_sequence WHERE name = 'pickup_points'"),
+                100,
+            )
+
+        response = restarted.test_client().post(
+            "/api/pickup-points",
+            json={
+                "code": "natural-id",
+                "name": "Natural ID",
+                "address": "Test address",
+                "schedule": "",
+                "phone": "",
+                "phone_href": "",
+                "map_url": "",
+                "map_embed_url": "",
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
+        self.assertEqual(response.get_json()["id"], 101)
+
     def test_capacity_is_enforced_without_partial_import(self):
         self.app.config["MAX_PRODUCTS"] = 1
         rows = [

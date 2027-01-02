@@ -207,7 +207,9 @@ CREATE TABLE IF NOT EXISTS order_items (
     name TEXT NOT NULL,
     quantity INTEGER NOT NULL,
     unit_price REAL NOT NULL DEFAULT 0,
-    line_total REAL NOT NULL DEFAULT 0
+    line_total REAL NOT NULL DEFAULT 0,
+    delivery_cost REAL,
+    delivery_note TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS cart_sessions (
@@ -280,6 +282,46 @@ def _ensure_order_columns(db: sqlite3.Connection) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_customer_token "
         "ON orders(customer_token)"
     )
+    _ensure_order_item_delivery_columns(db)
+
+
+def _ensure_order_item_delivery_columns(db: sqlite3.Connection) -> None:
+    """Add line delivery snapshots without changing later manager edits.
+
+    Older orders had only one amount on the order.  Keep that amount on the
+    first line and make the remaining lines free, so their old total remains
+    unchanged while the admin can show delivery for every position.
+    """
+    columns = {row[1] for row in db.execute("PRAGMA table_info(order_items)")}
+    cost_added = "delivery_cost" not in columns
+    note_added = "delivery_note" not in columns
+    if cost_added:
+        db.execute("ALTER TABLE order_items ADD COLUMN delivery_cost REAL")
+    if note_added:
+        db.execute(
+            "ALTER TABLE order_items ADD COLUMN delivery_note TEXT NOT NULL DEFAULT ''"
+        )
+    if not cost_added:
+        return
+
+    order_rows = db.execute(
+        "SELECT id, delivery_cost, delivery_note, order_type FROM orders ORDER BY id"
+    ).fetchall()
+    for order in order_rows:
+        item_rows = db.execute(
+            "SELECT id FROM order_items WHERE order_id = ? ORDER BY id", (order["id"],)
+        ).fetchall()
+        legacy_amount = order["delivery_cost"]
+        if legacy_amount is None and order["order_type"] == "order":
+            legacy_amount = 0.0
+        legacy_note = str(order["delivery_note"] or "")
+        for index, item in enumerate(item_rows):
+            amount = legacy_amount if index == 0 else 0.0
+            note = legacy_note if index == 0 else ""
+            db.execute(
+                "UPDATE order_items SET delivery_cost = ?, delivery_note = ? WHERE id = ?",
+                (amount, note, item["id"]),
+            )
 
 
 def _ensure_pickup_columns(db: sqlite3.Connection) -> None:
@@ -371,19 +413,21 @@ def init_db() -> None:
         "INSERT OR IGNORE INTO settings(key, value) VALUES('max_products', ?)",
         (str(current_app.config["MAX_PRODUCTS"]),),
     )
-    db.executemany(
-        """INSERT OR IGNORE INTO pickup_points
-           (code, name, address, schedule, phone, phone_href, map_url, map_embed_url)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        [
+    # SQLite consumes an AUTOINCREMENT value even for an INSERT OR IGNORE
+    # that finds an existing row.  Use a NOT EXISTS SELECT so restarting the
+    # reference app does not make the next pickup-point ID depend on restarts.
+    for point in DEFAULT_PICKUP_POINTS:
+        db.execute(
+            """INSERT OR IGNORE INTO pickup_points
+               (code, name, address, schedule, phone, phone_href, map_url, map_embed_url)
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?
+               WHERE NOT EXISTS (SELECT 1 FROM pickup_points WHERE code = ?)""",
             (
                 point["code"], point["name"], point["address"], point["schedule"],
                 point["phone"], point["phone_href"], point["map_url"],
-                point["map_embed_url"],
-            )
-            for point in DEFAULT_PICKUP_POINTS
-        ],
-    )
+                point["map_embed_url"], point["code"],
+            ),
+        )
     ensure_site_content(db)
     # Import lazily to keep the base schema module independent of the importer
     # during module initialization.  The snapshot is made only on the first

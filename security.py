@@ -113,7 +113,13 @@ def csrf_protect():
         or request.args.get("customer_token")
         or ""
     )
-    if request.blueprint == "store" and order_token:
+    # A customer token is a credential for the two order-confirmation
+    # endpoints, not a general CSRF bypass for every storefront form.
+    order_confirmation_endpoint = request.endpoint in {
+        "store.confirm_order",
+        "store.finalize_preorder",
+    }
+    if request.blueprint == "store" and order_confirmation_endpoint and order_token:
         expected_tokens.append(csrf_token_for_order(order_token))
     valid = any(
         expected

@@ -426,6 +426,33 @@ class StorefrontOrderSecurityTestCase(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 302, response.get_data(as_text=True))
 
+    def test_order_csrf_token_is_scoped_to_order_confirmation(self):
+        self.add_to_cart()
+        response = self.place_order()
+        self.assertEqual(response.status_code, 302, response.get_data(as_text=True))
+        order = self.only_order()
+        self.app.config["CSRF_ENABLED"] = True
+
+        # A fresh client has no session token. The bearer-derived token is
+        # valid for confirmation, but must not authorize unrelated forms.
+        fresh = self.app.test_client()
+        token = self.order_csrf(order)
+        rejected = fresh.post(
+            "/store/cart/add/999999",
+            data={"customer_token": order["customer_token"], "csrf_token": token},
+        )
+        self.assertEqual(rejected.status_code, 400)
+        rejected = fresh.post(
+            "/store/checkout",
+            data={"customer_token": order["customer_token"], "csrf_token": token},
+        )
+        self.assertEqual(rejected.status_code, 400)
+        accepted = fresh.post(
+            "/store/order/999999/confirm",
+            data={"customer_token": order["customer_token"], "csrf_token": token},
+        )
+        self.assertEqual(accepted.status_code, 404)
+
     def test_admin_auth_and_admin_csrf(self):
         self.add_to_cart()
         response = self.place_order()
